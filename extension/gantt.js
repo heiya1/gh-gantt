@@ -31,7 +31,7 @@
     hideDupDividers: true,   // GitHub の区切り線が自前の月の線と同じ位置なら隠す（線が二重で太く見える）
     tightGroups: true,       // グループの間の空白を詰める
     groupGap: 1,             // グループの区切り（既定は 14px の空白。1 にすると単線になる）
-    localizeDates: true,     // バーの期間表示を日本語にする（Mon, Oct 5 - Sat, Oct 31 → 10/5(月) – 10/31(土)）
+    localizeDates: true,     // 日本語表示時にバーの期間表記を変換する（Mon, Oct 5 → 10/5(月)）
 
     // 左の表と行を詰める。false なら GitHub の既定（行 40px）のまま
     compact: true,
@@ -86,7 +86,34 @@
   // ------------------------------------------------------------------------
 
   const STYLE_ID = 'gh-gantt-style';
+  // 明示的に選んだ言語だけを保存する。サイトデータが無効な場合もこのページでは切り替えられる。
+  const LANGUAGE_KEY = 'gh-gantt:language';
+  const browserLanguage = () => /^ja(?:-|$)/i.test(navigator.language) ? 'ja' : 'en';
+  const readLanguage = () => {
+    try {
+      const value = localStorage.getItem(LANGUAGE_KEY);
+      if (value === 'ja' || value === 'en') return value;
+    } catch { /* サイトデータを利用できない */ }
+    return 'auto';
+  };
+  let languageSetting = readLanguage();
+  let lang = languageSetting === 'auto' ? browserLanguage() : languageSetting;
+  const tr = (ja, en) => lang === 'ja' ? ja : en;
+  const enCount = (count, noun) => count + ' ' + noun + (count === 1 ? '' : 's');
   const JP_DOW = ['日', '月', '火', '水', '木', '金', '土'];
+  const EN_DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const EN_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'];
+  const weekday = i => tr(JP_DOW[i], EN_DOW[i]);
+  const monthLabel = n => tr(n + '月', EN_MONTHS[n - 1].slice(0, 3));
+  const rangeFieldStems = () => [tr('開始', 'Start'), tr('終了', 'End')];
+  const dateSuffix = () => tr('日', ' date');
+  const rangeFields = () => rangeFieldStems().map(name => name + dateSuffix());
+  const unset = () => tr('未設定', 'Not set');
+  const dateRangeLabel = () => tr('期間', 'Dates');
+  const openLabel = () => tr('別タブで開く ↗', 'Open in new tab ↗');
+  const pinHint = () => tr('クリックで固定', 'Click to pin');
+  const addMessage = failed => failed ? tr('追加できませんでした', 'Could not add date') : tr('今日に追加中…', 'Adding to today…');
   const DAY_MS = 86400000;
   const todayISO = () => new Date().toLocaleDateString('sv-SE');
 
@@ -279,8 +306,8 @@
    * 重なり順: itemsArea の背景 < このマスク(4) < 行の sticky セル(5)。
    * 高さぶんの負のマージンで、後ろの行の位置はずらさない。
    */
-  const JP_MON = { Jan:1,Feb:2,Mar:3,Apr:4,May:5,Jun:6,Jul:7,Aug:8,Sep:9,Oct:10,Nov:11,Dec:12 };
-  const JP_ABBR = { Sun:'日', Mon:'月', Tue:'火', Wed:'水', Thu:'木', Fri:'金', Sat:'土' };
+  const MONTH_NUMBER = Object.fromEntries(EN_MONTHS.map((name, i) => [name.slice(0, 3), i + 1]));
+  const JP_ABBR = Object.fromEntries(EN_DOW.map((name, i) => [name, JP_DOW[i]]));
   const ONE_DATE = String.raw`(\w{3}), (\w{3}) (\d{1,2})(?:,? (\d{4}))?`;
   const RANGE_RE = new RegExp(`^${ONE_DATE}(?: [-–] ${ONE_DATE})?$`);
 
@@ -288,17 +315,28 @@
    * バーの期間表示を日本語にする。
    * 位置から日付を逆算する方法は、バーが画面端で切り詰められるため使えなかった。
    * 英語表記に曜日が入っているので、そこから組み直す（年は表示に使わないので不要）。
-   * 変換後は正規表現に一致しなくなるので、何度走らせても二重にならない。
+   * 自分で変換したままの要素だけ英語に戻す。GitHub が再利用した要素の新しい日付を上書きしない。
    */
+  const translatedDates = new WeakMap();
   const localizeDates = (root = document) => {
-    const f = (dw, mo, da) => `${JP_MON[mo]}/${da}(${JP_ABBR[dw]})`;
+    const f = (dw, mo, da) => `${MONTH_NUMBER[mo]}/${da}(${JP_ABBR[dw]})`;
     for (const e of root.querySelectorAll('[class*="pillContent__"] *, [class*="roadmapPillTooltipBubble__"]')) {
       if (e.children.length) continue;
-      const mm = (e.textContent || '').trim().match(RANGE_RE);
+      const original = e.textContent;
+      const saved = translatedDates.get(e);
+      if (saved && original === saved.text) {
+        if (lang === 'ja') continue;
+        e.textContent = saved.original;
+      }
+      if (saved) translatedDates.delete(e);
+      if (lang !== 'ja') continue;
+      const mm = original.trim().match(RANGE_RE);
       if (!mm) continue;
-      if (!JP_ABBR[mm[1]] || !JP_MON[mm[2]] || (mm[5] && (!JP_ABBR[mm[5]] || !JP_MON[mm[6]]))) continue;
+      if (!JP_ABBR[mm[1]] || !MONTH_NUMBER[mm[2]] || (mm[5] && (!JP_ABBR[mm[5]] || !MONTH_NUMBER[mm[6]]))) continue;
       const first = f(mm[1], mm[2], mm[3]);
-      e.textContent = mm[5] ? first + ' – ' + f(mm[5], mm[6], mm[7]) : first;
+      const text = mm[5] ? first + ' – ' + f(mm[5], mm[6], mm[7]) : first;
+      translatedDates.set(e, { original, text });
+      e.textContent = text;
     }
   };
 
@@ -456,7 +494,7 @@
     const btn = el('button', 'gc-return', '←');
     btn.type = 'button';
     btn.gcTarget = bar;
-    btn.setAttribute('aria-label', '左に隠れた予定へ移動');
+    btn.setAttribute('aria-label', tr('左に隠れた予定へ移動', 'Show item to the left'));
     btn.addEventListener('click', e => {
       e.preventDefault();
       e.stopPropagation();
@@ -474,15 +512,17 @@
   // 期間指定はこのページの表示だけに使う。共有ビューのフィルターや課題の日付は変更しない。
   let activeRange = null, rangeView = null;
   const dateX = (m, iso) => m.baseLeft + Math.round((Date.parse(iso) - m.base.getTime()) / DAY_MS) * m.px;
-  const dateLabel = iso => iso.replaceAll('-', '/');
+  const dateLabel = iso => lang === 'ja' ? iso.replaceAll('-', '/') : iso;
   const rangeLength = (from, to) => {
     const days = Math.round((Date.parse(to) - Date.parse(from)) / DAY_MS) + 1;
-    return days > 1 ? days + '日間' : days === 1 ? '1日' : '';
+    if (!(days > 0)) return '';
+    return tr(days > 1 ? days + '日間' : '1日', enCount(days, 'day'));
   };
   const rangeIcon = (name) => {
     const paths = {
       calendar:'M6 5.5h12q2.5 0 2.5 2.5v10.5Q20.5 21 18 21H6q-2.5 0-2.5-2.5V8Q3.5 5.5 6 5.5ZM8 3v5m8-5v5M4 11h16M8 15h3m2 2h3',
       down:'M6 9l6 6 6-6',
+      globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2C6 7 6 17 12 22M12 2c6 5 6 15 0 20',
       today:'M12 2v4m0 12v4M2 12h4m12 0h4M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0Zm-6 0a2 2 0 1 0-4 0 2 2 0 1 0 4 0Z',
       reset:'M3.5 10a8.5 8.5 0 1 1 1.9 7.3M3.5 4v6h6'
     };
@@ -523,7 +563,7 @@
     return { from: iso(start, 1), to: iso(start + length, 0) };
   };
   const rangeSeparator = () => {
-    const sep = el('span', 'gc-range-separator', '～');
+    const sep = el('span', 'gc-range-separator', tr('～', '–'));
     sep.setAttribute('aria-hidden', 'true');
     return sep;
   };
@@ -535,25 +575,27 @@
 
   const renderRange = ({ panel, trigger, all }) => {
     const dates = activeRange || all;
-    const label = activeRange ? '期間指定' : '全期間';
+    const label = activeRange ? tr('期間指定', 'Custom') : tr('全期間', 'All dates');
     const { from, to } = dates || {};
-    const title = '期間を指定（' + (dates ? dateLabel(from) + ' 〜 ' + dateLabel(to) : label) + '）';
+    const span = dates ? dateLabel(from) + tr(' 〜 ', ' to ') + dateLabel(to) : label;
+    const title = tr('期間を指定（' + span + '）', 'Select dates (' + span + ')');
     if (trigger.title === title && panel.hasAttribute('data-selected') === !!activeRange) return;
     panel.toggleAttribute('data-selected', !!activeRange);
     trigger.title = title;
-    trigger.setAttribute('aria-label', label + (dates ? '、' + dateLabel(from) + ' 〜 ' + dateLabel(to) : ''));
+    trigger.setAttribute('aria-label', label + (dates ? tr('、', ', ') + span : ''));
     panel.querySelector('.gc-range-value').textContent = label;
     panel.querySelector('.gc-range-duration').textContent = dates ? rangeLength(from, to) : '';
     const endpoints = panel.querySelectorAll('.gc-range-endpoint');
     for (const [i, date] of [from, to].entries()) {
       const btn = endpoints[i];
-      const name = i === 0 ? '開始日' : '終了日';
-      const text = date ? dateLabel(date) : '未設定';
-      const dow = date ? JP_DOW[isoToDate(date).getUTCDay()] : '';
+      const name = rangeFields()[i];
+      const text = date ? dateLabel(date) : unset();
+      const dow = date ? weekday(isoToDate(date).getUTCDay()) : '';
       btn.querySelector('.gc-range-date').textContent = text;
       btn.querySelector('.gc-range-weekday').textContent = dow;
-      btn.title = name + 'を指定';
-      btn.setAttribute('aria-label', name + ' ' + text + (dow ? '（' + dow + '）' : '') + 'を変更');
+      btn.title = tr(name + 'を指定', 'Set ' + name.toLowerCase());
+      btn.setAttribute('aria-label', tr(name + ' ' + text + (dow ? '（' + dow + '）' : '') + 'を変更',
+        'Change ' + name.toLowerCase() + ', ' + (dow ? dow + ', ' : '') + text));
     }
   };
 
@@ -654,7 +696,7 @@
   const makeRangeCalendar = choose => {
     const root = el('div', 'gc-range-calendar');
     root.setAttribute('role', 'group');
-    root.setAttribute('aria-label', 'カレンダー');
+    root.setAttribute('aria-label', tr('カレンダー', 'Calendar'));
     const nav = el('div', 'gc-range-nav');
     const title = el('strong');
     title.setAttribute('aria-live', 'polite');
@@ -676,8 +718,8 @@
       btn.addEventListener('click', () => move(page(n)));
       return btn;
     };
-    nav.append(changeMonth(-1, '前の月'), title, changeMonth(1, '次の月'));
-    for (let i = 1; i <= 7; i++) days.append(el('span', null, JP_DOW[i % 7]));
+    nav.append(changeMonth(-1, tr('前の月', 'Previous month')), title, changeMonth(1, tr('次の月', 'Next month')));
+    for (let i = 1; i <= 7; i++) days.append(el('span', null, weekday(i % 7)));
     const buttons = Array.from({ length:42 }, () => {
       const btn = rangeButton('gc-range-cell');
       btn.append(el('span'));
@@ -693,7 +735,8 @@
       last = to;
       const month = cursor.slice(0, 7);
       const start = isoToDate(month + '-01');
-      const heading = start.getUTCFullYear() + '年' + (start.getUTCMonth() + 1) + '月';
+      const y = start.getUTCFullYear(), mo = start.getUTCMonth();
+      const heading = tr(y + '年' + (mo + 1) + '月', EN_MONTHS[mo] + ' ' + y);
       if (title.textContent !== heading) title.textContent = heading;
       const offset = (start.getUTCDay() + 6) % 7;
       const today = todayISO();
@@ -735,7 +778,8 @@
     const menu = el('div', 'gc-range-menu');
     menu.popover = 'auto';
     menu.setAttribute('role', 'dialog');
-    menu.setAttribute('aria-label', '期間を指定');
+    const heading = tr('期間を指定', 'Date range');
+    menu.setAttribute('aria-label', heading);
     for (const btn of [trigger, ...endpoints]) {
       btn.addEventListener('click', () => { menu.gcAnchor = btn; });
       btn.popoverTargetElement = menu;
@@ -743,9 +787,9 @@
     }
     trigger.setAttribute('aria-expanded', 'false');
     const head = el('div', 'gc-range-head');
-    const clear = rangeButton('gc-range-clear', '全期間に戻す');
+    const clear = rangeButton('gc-range-clear', tr('全期間に戻す', 'All dates'));
     clear.prepend(rangeIcon('reset'));
-    head.append(rangeIcon('calendar'), el('strong', null, '期間を指定'), clear);
+    head.append(rangeIcon('calendar'), el('strong', null, heading), clear);
     const presets = el('div', 'gc-range-presets');
     const fields = el('div', 'gc-range-fields');
     const field = label => {
@@ -754,21 +798,22 @@
       input.type = 'text';
       input.inputMode = 'numeric';
       input.autocomplete = 'off';
-      input.placeholder = 'YYYY/MM/DD';
+      input.placeholder = tr('YYYY/MM/DD', 'YYYY-MM-DD');
       input.setAttribute('aria-label', label);
       input.setAttribute('spellcheck', 'false');
       wrap.append(el('span', 'gc-range-day'), input);
       fields.append(wrap);
       return input;
     };
-    const start = field('開始日');
+    const [startLabel, endLabel] = rangeFields();
+    const start = field(startLabel);
     fields.append(rangeSeparator());
-    const end = field('終了日');
+    const end = field(endLabel);
     const notice = el('div', 'gc-range-notice');
     notice.setAttribute('role', 'alert');
     const actions = el('div', 'gc-range-actions');
-    const cancel = rangeButton('', 'キャンセル');
-    const apply = rangeButton('gc-range-apply', '適用');
+    const cancel = rangeButton('', tr('キャンセル', 'Cancel'));
+    const apply = rangeButton('gc-range-apply', tr('適用', 'Apply'));
     const duration = el('span', 'gc-range-length');
     duration.setAttribute('role', 'status');
     actions.append(duration, cancel, apply);
@@ -795,7 +840,8 @@
     const focusDate = iso => {
       start.parentElement.toggleAttribute('data-editing', editing === start);
       end.parentElement.toggleAttribute('data-editing', editing === end);
-      calendar.root.setAttribute('aria-description', editing === start ? '開始日を選択' : '終了日を選択');
+      calendar.root.setAttribute('aria-description', editing === start
+        ? tr('開始日を選択', 'Select start date') : tr('終了日を選択', 'Select end date'));
       calendar.render(iso, parseRangeDate(start.value), parseRangeDate(end.value));
     };
     const refresh = iso => {
@@ -804,7 +850,8 @@
       duration.textContent = rangeLength(from, to);
       for (const input of [start, end]) {
         const date = input === start ? from : to;
-        input.previousElementSibling.textContent = date ? '（' + JP_DOW[isoToDate(date).getUTCDay()] + '）' : '';
+        const dow = date && weekday(isoToDate(date).getUTCDay());
+        input.previousElementSibling.textContent = dow ? tr('（' + dow + '）', ' (' + dow + ')') : '';
       }
       for (const button of presets.children) {
         const span = presetRange(button.dataset.preset);
@@ -847,18 +894,21 @@
         position();
         input.focus();
       };
-      if (!from) return invalid(start, '開始日を年/月/日の順に入力してください。');
-      if (!to) return invalid(end, '終了日を年/月/日の順に入力してください。');
-      if (from > to) return invalid(end, '終了日は開始日以降にしてください。');
+      if (!from) return invalid(start, tr('開始日を年/月/日の順に入力してください。', 'Enter a valid start date (YYYY-MM-DD).'));
+      if (!to) return invalid(end, tr('終了日を年/月/日の順に入力してください。', 'Enter a valid end date (YYYY-MM-DD).'));
+      if (from > to) return invalid(end, tr('終了日は開始日以降にしてください。', 'End date must be on or after the start date.'));
       if (dateX(m, to) + m.px <= lastColW || dateX(m, from) >= m.canvasW) {
         const labelAt = i => dateLabel(new Date(m.base.getTime() + i * DAY_MS).toISOString().slice(0, 10));
         const first = Math.max(0, Math.floor((lastColW - m.baseLeft) / m.px));
-        return invalid(start, '現在の目盛り外です（' + labelAt(first) + ' 〜 ' + labelAt(m.totalDays - 1) + '）。');
+        const span = labelAt(first) + tr(' 〜 ', ' to ') + labelAt(m.totalDays - 1);
+        return invalid(start, tr('現在の目盛り外です（' + span + '）。', 'Outside the timeline (' + span + ').'));
       }
       close();
       selectRange({ from, to });
     };
-    for (const [kind, text] of [['week', '今週'], ['month', '今月'], ['quarter', '今四半期']]) {
+    const shortcuts = [['week', tr('今週', 'This week')], ['month', tr('今月', 'This month')],
+      ['quarter', tr('今四半期', 'This quarter')]];
+    for (const [kind, text] of shortcuts) {
       const btn = rangeButton('', text);
       btn.dataset.preset = kind;
       btn.addEventListener('click', () => fill(presetRange(kind)));
@@ -890,27 +940,77 @@
     return menu;
   };
 
+  const makeLanguagePicker = () => {
+    const wrap = el('label', 'gc-language');
+    const value = el('span', null, lang.toUpperCase());
+    value.setAttribute('aria-hidden', 'true');
+    const select = el('select');
+    select.setAttribute('aria-label', '表示言語 / Language');
+    select.title = tr('表示言語を変更', 'Change language');
+    const auto = browserLanguage() === 'ja' ? tr('自動（日本語）', 'Auto (Japanese)') : tr('自動（英語）', 'Auto (English)');
+    for (const [key, name] of [['auto', auto], ['ja', '日本語'], ['en', 'English']]) {
+      const option = el('option', null, name);
+      option.value = key;
+      option.lang = key === 'auto' ? lang : key;
+      select.appendChild(option);
+    }
+    select.value = languageSetting;
+    select.addEventListener('change', () => {
+      languageSetting = select.value;
+      try {
+        if (languageSetting === 'auto') localStorage.removeItem(LANGUAGE_KEY);
+        else localStorage.setItem(LANGUAGE_KEY, languageSetting);
+      } catch { /* このページでだけ切り替える */ }
+      const next = languageSetting === 'auto' ? browserLanguage() : languageSetting;
+      if (next === lang) return;
+      const focused = document.activeElement === select;
+      lang = next;
+      hideCard();
+      if (card) card.lang = lang;
+      for (const el of document.querySelectorAll('.gc-adding')) {
+        el.lang = lang;
+        el.textContent = addMessage(el.dataset.state === 'failed');
+      }
+      for (const btn of document.querySelectorAll('.gc-return')) {
+        btn.setAttribute('aria-label', tr('左に隠れた予定へ移動', 'Show item to the left'));
+      }
+      // 言語が変わった部分だけを再構築する。適用済みの期間、ズーム、スクロール位置には触れない。
+      apply();
+      if (focused) lastM?.range?.panel.querySelector('.gc-language select')?.focus({ preventScroll:true });
+    });
+    wrap.append(rangeIcon('globe'), value, select);
+    return wrap;
+  };
+
   // 左上は高さゼロの固定枠。列の幅・目盛りの原点・右端の取っ手は変えない。
   const setupRange = (m, toolbar, mx) => {
     if (!CFG.showRange) return;
     let corner = m.header.querySelector(':scope > .gc-corner');
+    if (corner && corner.lang !== lang) {
+      corner.remove();
+      corner = null;
+    }
     if (!corner) {
       corner = el('div', 'gc-corner');
+      corner.lang = lang;
       const panel = el('div', 'gc-corner-panel');
       const controls = el('div', 'gc-range-controls');
       const row = el('div', 'gc-range-row');
       const trigger = rangeButton('gc-range-trigger');
       trigger.append(rangeIcon('calendar'), el('span', 'gc-range-value'), rangeIcon('down'));
       const today = rangeButton('gc-range-today');
-      today.setAttribute('aria-label', '今日に戻る');
+      today.setAttribute('aria-label', tr('今日に戻る', 'Go to today'));
       today.hidden = true;
-      today.append(rangeIcon('today'), '今日', el('span', null, 'に戻る'));
+      today.append(rangeIcon('today'), el('span', 'gc-today-short', tr('今日', 'Today')));
+      if (lang === 'ja') today.append(el('span', 'gc-today-suffix', 'に戻る'));
       today.addEventListener('click', goToday);
-      row.append(trigger, el('span', 'gc-range-duration'), today);
+      row.append(trigger, el('span', 'gc-range-duration'), today, makeLanguagePicker());
       const dates = el('div', 'gc-range-dates');
-      const endpoints = ['開始日', '終了日'].map(name => {
+      const endpoints = rangeFieldStems().map(name => {
         const btn = rangeButton('gc-range-endpoint');
-        btn.append(el('span', 'gc-range-label', name), el('span', 'gc-range-date'), el('span', 'gc-range-weekday'));
+        const label = el('span', 'gc-range-label', name);
+        label.append(el('span', null, dateSuffix()));
+        btn.append(label, el('span', 'gc-range-date'), el('span', 'gc-range-weekday'));
         return btn;
       });
       dates.append(endpoints[0], rangeSeparator(), endpoints[1]);
@@ -967,7 +1067,7 @@
       (!!nativeToday || (todayX >= width && todayX < m.canvasW));
     if (panel.firstElementChild.hidden !== small) panel.firstElementChild.hidden = small;
     if (today.hidden === go) today.hidden = !go;
-    const hint = outside ? '全期間に戻して今日を表示' : '今日に戻る';
+    const hint = outside ? tr('全期間に戻して今日を表示', 'Clear the date range and go to today') : tr('今日に戻る', 'Go to today');
     if (go && today.title !== hint) today.title = hint;
   };
   // GitHub が Escape の既定動作を止める場合にも、開いている期間メニューだけを閉じる。
@@ -1177,22 +1277,30 @@
     const dayAt = i => new Date(base.getTime() + i * DAY_MS);
     const xOf = iso => baseLeft + Math.round((new Date(iso + 'T00:00:00Z') - base) / DAY_MS) * px;
 
-    // 年は別の段にあるので、GitHub の英語・日本語の月名を「5月」にそろえる。
+    // 年は別の段にあるので、GitHub の英語・日本語の月名を選択した言語にそろえる。
     if (CFG.tierMonth) {
       for (const c of document.querySelectorAll('[class*="monthHeaderCell__"]')) {
-        if (c.firstElementChild?.classList.contains('gc-month-label')) continue;
+        const existing = c.firstElementChild;
+        if (existing?.classList.contains('gc-month-label')) {
+          if (existing.lang !== lang) {
+            existing.lang = lang;
+            c.dataset.gcMonth = existing.textContent = monthLabel(Number(existing.dataset.month));
+          }
+          continue;
+        }
         const mm = (c.textContent || '').trim().match(/^(?:([A-Za-z]+)\s+\d{4}|(?:\d{4}年\s*)?(1[0-2]|0?[1-9])月)$/);
         if (mm) {
-          const n = mm[1] ? JP_MON[mm[1].slice(0, 3)] : Number(mm[2]);
+          const n = mm[1] ? MONTH_NUMBER[mm[1].slice(0, 3)] : Number(mm[2]);
           if (!n) continue;
-          c.setAttribute('data-gc-month', `${n}月`);
           // 文字は span で包む。セル自体を不透明にすると、月の線が隠れるうえ
           // 積み上がったセルの元の場所が白く抜けて見える（背景が月の境目で変わる）。
           // 背景を持たせるのはラベルだけにして、セルは透明のままにする。
           c.textContent = '';
           const lab = document.createElement('span');
           lab.className = 'gc-month-label';
-          lab.textContent = `${n}月`;
+          lab.dataset.month = n;
+          lab.lang = lang;
+          c.dataset.gcMonth = lab.textContent = monthLabel(n);
           c.appendChild(lab);
         }
       }
@@ -1210,7 +1318,8 @@
       const inset = toolbar?.offsetHeight
         ? Math.max(0, Math.ceil(toolbar.getBoundingClientRect().bottom - m.scroll.getBoundingClientRect().top) + 1)
         : 0;
-      yearRow = tier(m, 'year', CFG.heights.year + inset, sig, row => {
+      yearRow = tier(m, 'year', CFG.heights.year + inset, sig + lang, row => {
+        row.lang = lang;
         let i = 0;
         while (i < totalDays) {
           const y = dayAt(i).getUTCFullYear();
@@ -1220,7 +1329,7 @@
           const c = cell(n * px, 'gc-year-cell');
           const lbl = document.createElement('span');
           lbl.className = 'gc-sticky';     // 左端に追従させるので overflow:hidden を掛けてはいけない
-          lbl.textContent = `${y}年`;
+          lbl.textContent = tr(y + '年', String(y));
           c.appendChild(lbl);
           row.appendChild(c);
           i += n;
@@ -1263,12 +1372,14 @@
     // ---- 曜日の段
     let dowRow = null;
     if (CFG.tierDow && m.dense) {
-      dowRow = tier(m, 'dow', CFG.heights.dow, sig, row => {
+      dowRow = tier(m, 'dow', CFG.heights.dow, sig + lang, row => {
+        row.lang = lang;
         const f = document.createDocumentFragment();
         for (let i = 0; i < totalDays; i++) {
           const dt = dayAt(i);
-          const c = cell(px, 'gc-dow-cell', JP_DOW[dt.getUTCDay()], {
-            'data-gc-dow': String(dt.getUTCDay()),
+          const name = weekday(dt.getUTCDay());
+          const c = cell(px, 'gc-dow-cell', name.slice(0, px >= 24 ? 3 : px >= 16 ? 2 : 1), {
+            'data-gc-dow': String(dt.getUTCDay()), title:name,
           });
           if (dt.toISOString().slice(0, 10) === today) c.classList.add('gc-today');
           f.appendChild(c);
@@ -1594,6 +1705,19 @@ ${maxHeight ? `[class*="roadmapScrollContainer__"]{ max-height:${maxHeight}px; }
 .gc-corner button:focus-visible{ outline:2px solid var(--gc-accent); outline-offset:2px; }
 .gc-range-controls{ display:grid; width:100%; gap:clamp(4px, 9cqh, 16px); }
 .gc-range-row,.gc-range-dates{ display:flex; align-items:center; gap:8px; }
+.gc-language{
+  position:relative; display:inline-flex; flex:none; align-items:center; gap:4px;
+  height:28px; margin-left:auto; padding:0 5px; border-radius:7px; color:var(--gc-muted);
+  font-size:11px; font-weight:600; line-height:1; pointer-events:auto;
+}
+.gc-range-today:not([hidden]) + .gc-language{ margin-left:0; }
+.gc-language:hover{ color:var(--gc-accent); background:var(--gc-rowhover); }
+.gc-language:has(:focus-visible){ outline:2px solid var(--gc-accent); outline-offset:1px; }
+.gc-language select{
+  position:absolute; inset:0; box-sizing:border-box; width:100%; height:100%; min-width:0;
+  padding:0; margin:0; cursor:pointer; font:inherit; font-size:13px; opacity:0;
+}
+.gc-language select option{ color:CanvasText; background:Canvas; }
 .gc-corner :is(.gc-range-trigger,.gc-range-endpoint,.gc-range-today,.gc-range-clear){
   background:transparent; border:0; padding:0 6px; height:30px;
 }
@@ -1628,40 +1752,48 @@ ${maxHeight ? `[class*="roadmapScrollContainer__"]{ max-height:${maxHeight}px; }
 .gc-range-dates .gc-range-separator{ margin-top:18px; }
 .gc-corner :is(.gc-range-trigger,.gc-range-endpoint,.gc-range-clear):hover,
 .gc-corner .gc-range-trigger[aria-expanded="true"]{ color:var(--gc-accent); background:var(--gc-tint); }
-@container gc-corner (width < 300px) {
-  .gc-range-row{ gap:5px; }
-  .gc-range-duration{ padding-inline:6px; }
+@container gc-corner (width < 350px) {
+  .gc-today-suffix{ display:none; }
+}
+@container gc-corner (width < 320px) {
+  .gc-range-row{ gap:4px; }
+  .gc-range-duration{ padding-inline:5px; }
   .gc-corner .gc-range-trigger{ gap:5px; }
   .gc-corner .gc-range-today{ padding-inline:3px; }
 }
+@container gc-corner (width < 286px) {
+  .gc-range-row:has(.gc-range-today:not([hidden])) .gc-range-duration{ display:none; }
+  .gc-corner:lang(en) .gc-range-weekday{ display:none; }
+  .gc-corner:lang(en) .gc-range-endpoint{ column-gap:0; }
+}
 @container gc-corner (width < 264px) {
-  .gc-range-weekday,.gc-range-today span{ display:none; }
+  .gc-range-weekday{ display:none; }
   .gc-corner .gc-range-endpoint{ column-gap:0; }
 }
 @container gc-corner (width < 222px) {
   .gc-range-row{ gap:2px; }
   .gc-corner .gc-range-trigger{ font-size:12px; gap:4px; }
   .gc-corner .gc-range-calendar-icon{ width:16px; height:16px; }
-  .gc-range-row:has(.gc-range-today:not([hidden])) .gc-range-duration{ display:none; }
+  .gc-language{ padding-inline:4px; }
+  .gc-language span{ display:none; }
   .gc-range-dates{ display:grid; gap:5px; justify-content:stretch; }
   .gc-range-dates .gc-range-separator{ display:none; }
   .gc-corner .gc-range-endpoint{ display:flex; justify-content:space-between; }
   .gc-range-date{ font-size:13px; }
 }
+@container gc-corner (width < 194px) {
+  .gc-range-duration,.gc-today-short{ display:none; }
+  .gc-corner .gc-range-today-icon{ margin:0; }
+}
 @container gc-corner (width < 158px) {
-  .gc-range-duration,.gc-corner .gc-range-today-icon{ display:none; }
   .gc-corner .gc-range-today{ padding:0 3px; }
+  .gc-corner .gc-range-calendar-icon{ display:none; }
   .gc-corner .gc-range-trigger{ gap:3px; padding-inline:5px; }
   .gc-range-date{ font-size:12px; letter-spacing:normal; }
 }
-@container gc-corner (width < 130px) {
-  .gc-corner .gc-range-calendar-icon{ display:none; }
-  .gc-range-label{ font-size:10px; }
-  .gc-range-date{ font-size:11px; }
-}
 @container gc-corner (height < 88px) {
   .gc-range-controls{ gap:3px; }
-  .gc-corner :is(.gc-range-trigger,.gc-range-today){ height:24px; }
+  .gc-corner :is(.gc-range-trigger,.gc-range-today,.gc-language){ height:24px; }
   .gc-range-date{ font-size:13px; }
   .gc-corner .gc-range-endpoint{ row-gap:0; }
 }
@@ -1681,7 +1813,14 @@ ${maxHeight ? `[class*="roadmapScrollContainer__"]{ max-height:${maxHeight}px; }
   .gc-corner .gc-range-endpoint{ display:flex; justify-content:space-between; line-height:1.18; }
   .gc-range-dates .gc-range-separator{ display:none; }
   .gc-range-date{ font-size:11px; }
-  .gc-corner :is(.gc-range-trigger,.gc-range-today){ height:20px; font-size:11px; }
+  .gc-corner :is(.gc-range-trigger,.gc-range-today,.gc-language){ height:20px; font-size:11px; }
+}
+@container gc-corner (width < 130px) {
+  .gc-range-label span,.gc-corner .gc-range-down-icon{ display:none; }
+  .gc-corner .gc-range-trigger{ font-size:11px; padding-inline:2px; margin-left:-2px; }
+  .gc-corner .gc-range-today,.gc-language{ padding-inline:2px; }
+  .gc-range-label{ font-size:10px; }
+  .gc-range-date{ font-size:11px; }
 }
 @container gc-corner (height < 46px) {
   .gc-range-dates{ display:none; }
@@ -1700,7 +1839,7 @@ ${maxHeight ? `[class*="roadmapScrollContainer__"]{ max-height:${maxHeight}px; }
 .gc-corner .gc-range-clear{ margin-left:auto; margin-right:-5px; color:var(--gc-muted); }
 .gc-corner .gc-range-reset-icon{ width:14px; height:14px; }
 .gc-range-presets{ margin:14px 0 16px; padding:3px; gap:3px; border-radius:9px; background:var(--gc-head); }
-.gc-range-presets button{ flex:1; background:transparent; border-color:transparent; height:28px; }
+.gc-range-presets button{ flex:1; padding-inline:3px; background:transparent; border-color:transparent; height:28px; }
 .gc-range-presets button[aria-pressed="true"]{
   color:var(--gc-accent); background:var(--gc-fill); border-color:var(--gc-tierline); font-weight:600;
   box-shadow:0 1px 3px #1f23280c;
@@ -2827,6 +2966,7 @@ ${CFG.barStyle === 'plain' ? `
 
   const fmtDay = (d, withYear) => {
     const y = d.getUTCFullYear(), mo = d.getUTCMonth() + 1, da = d.getUTCDate();
+    if (lang === 'en') return EN_DOW[d.getUTCDay()] + ', ' + monthLabel(mo) + ' ' + da + (withYear ? ', ' + y : '');
     return `${withYear ? y + '/' : ''}${mo}/${da}(${JP_DOW[d.getUTCDay()]})`;
   };
   const isoToDate = (iso) => new Date(iso + 'T00:00:00Z');
@@ -2849,7 +2989,7 @@ ${CFG.barStyle === 'plain' ? `
   };
   const periodText = (p) => {
     const wy = notThisYear(p.s) || notThisYear(p.e);
-    return `${fmtDay(p.s, wy)} – ${fmtDay(p.e, wy)}・${p.days}日`;
+    return fmtDay(p.s, wy) + ' – ' + fmtDay(p.e, wy) + tr('・' + p.days + '日', ' · ' + enCount(p.days, 'day'));
   };
 
   const el = (tag, cls, text) => {
@@ -2897,7 +3037,7 @@ ${CFG.barStyle === 'plain' ? `
     const t = col.dataType;
     const wrap = el('span', 'gc-card-val');
     if (t === 'assignees' || t === 'reviewers') {
-      if (!Array.isArray(v) || !v.length) return el('span', 'gc-card-val gc-card-muted', '未割り当て');
+      if (!Array.isArray(v) || !v.length) return el('span', 'gc-card-val gc-card-muted', tr('未割り当て', 'Unassigned'));
       for (const u of v) {
         const chip = el('span', 'gc-card-user');
         const img = githubImage(u.avatarUrl, '');
@@ -2925,14 +3065,15 @@ ${CFG.barStyle === 'plain' ? `
     if (t === 'milestone') {
       if (!v.title) return null;
       const due = v.dueDate ? isoToDate(v.dueDate) : null;
-      wrap.textContent = v.title + (due ? `（期限 ${fmtDay(due, notThisYear(due))}）` : '');
+      const day = due && fmtDay(due, notThisYear(due));
+      wrap.textContent = v.title + (day ? tr('（期限 ' + day + '）', ' (due ' + day + ')') : '');
       return wrap;
     }
     if (t === 'issueType') { if (!v.name) return null; wrap.textContent = v.name; return wrap; }
     if (t === 'parentIssue') { if (!v.number) return null; wrap.textContent = `#${v.number} ${v.title || ''}`.trim(); return wrap; }
     if (t === 'subIssuesProgress') {
       if (!v.total) return null;
-      wrap.textContent = `${v.completed || 0} / ${v.total} 完了`;
+      wrap.textContent = (v.completed || 0) + ' / ' + v.total + tr(' 完了', ' complete');
       return wrap;
     }
     if (t === 'linkedPullRequests') {
@@ -2955,6 +3096,7 @@ ${CFG.barStyle === 'plain' ? `
   const ensureCard = () => {
     if (card && card.isConnected) return card;
     card = el('div', 'gc-card');
+    card.lang = lang;
     card.setAttribute('role', 'tooltip');
     card.hidden = true;
     document.body.appendChild(card);
@@ -3021,12 +3163,12 @@ ${CFG.barStyle === 'plain' ? `
       const dot = el('span', 'gc-card-state');
       dot.dataset.state = 'draft';
       head.appendChild(dot);
-      head.appendChild(el('span', 'gc-card-statetext', 'ドラフト'));
+      head.appendChild(el('span', 'gc-card-statetext', tr('ドラフト', 'Draft')));
     } else if (item && item.state) {
       const dot = el('span', 'gc-card-state');
       dot.dataset.state = item.state;
       head.appendChild(dot);
-      const state = { closed:'クローズ', open:'オープン', merged:'マージ済み' };
+      const state = { closed:tr('クローズ', 'Closed'), open:tr('オープン', 'Open'), merged:tr('マージ済み', 'Merged') };
       head.appendChild(el('span', 'gc-card-statetext', state[item.state] || item.state));
     }
     if (m) head.appendChild(el('span', 'gc-card-repo', `${m[1]} #${m[3]}`));
@@ -3045,21 +3187,21 @@ ${CFG.barStyle === 'plain' ? `
         String(mx.dateFields[0]) !== String(mx.dateFields[1])) {
       const sv = dateValOf(item, mx.dateFields[0]), ev = dateValOf(item, mx.dateFields[1]);
       const day = (iso) => { const d = isoToDate(iso); return fmtDay(d, notThisYear(d)); };
-      if (sv && !ev) pText = `${day(sv)} から（終了日 未設定）`;
-      else if (!sv && ev) pText = `${day(ev)} まで（開始日 未設定）`;
+      if (sv && !ev) pText = day(sv) + tr(' から（終了日 未設定）', ' (no end date)');
+      else if (!sv && ev) pText = day(ev) + tr(' まで（開始日 未設定）', ' (no start date)');
     }
-    rows.appendChild(cardRow('期間', pText ? el('span', 'gc-card-val', pText) : el('span', 'gc-card-val gc-card-muted', '未設定')));
+    rows.appendChild(cardRow(dateRangeLabel(), pText ? el('span', 'gc-card-val', pText) : el('span', 'gc-card-val gc-card-muted', unset())));
     if (item && mx) {
       for (const cv of item.memexProjectColumnValues || []) {
         const col = mx.colById.get(String(cv.memexProjectColumnId));
         if (!col || COL_SKIP.has(col.name)) continue;
         const node = renderValue(col, cv.value);
-        if (node) rows.appendChild(cardRow(COL_JA[col.name] || col.name, node));
+        if (node) rows.appendChild(cardRow(lang === 'ja' && Object.hasOwn(COL_JA, col.name) ? COL_JA[col.name] : col.name, node));
       }
     }
     c.appendChild(rows);
     if (url) c.appendChild(contentAccordion(url, loadIssueBody));
-    return { url: url || null, hint: pill ? 'クリックで右側に詳細を表示' : null, interactive: true, panel: pill || null };
+    return { url: url || null, hint: pill ? tr('クリックで右側に詳細を表示', 'Click to open details') : null, interactive: true, panel: pill || null };
   };
 
   /**
@@ -3149,8 +3291,8 @@ ${CFG.barStyle === 'plain' ? `
         const n = counts.get(o.id);
         if (n) status.push({ name: o.name, color: o.color, n });
       }
-      if (none) status.push({ name: '未設定', color: '', n: none });
-      if (unknown) status.push({ name: '不明', color: '', n: unknown });
+      if (none) status.push({ name: unset(), color: '', n: none });
+      if (unknown) status.push({ name: tr('不明', 'Unknown'), color: '', n: unknown });
     }
     const gp = pill || groupPillByName(name, url);
     let period = gp ? barPeriod(gp) : null;
@@ -3166,10 +3308,12 @@ ${CFG.barStyle === 'plain' ? `
     const d = isoToDate(String(meta.dueDate).slice(0, 10));
     const diff = Math.round((d - isoToDate(todayISO())) / DAY_MS);
     let note, tone = '';
-    if (meta.state === 'closed') note = 'クローズ済み';
-    else if (diff > 0) { note = `あと ${diff} 日`; if (diff <= 7) tone = 'soon'; }
-    else if (diff === 0) { note = '今日が期限'; tone = 'soon'; }
-    else { note = `${-diff} 日超過`; tone = 'late'; }
+    if (meta.state === 'closed') note = tr('クローズ済み', 'Closed');
+    else if (diff > 0) {
+      note = tr('あと ' + diff + ' 日', enCount(diff, 'day') + ' left');
+      if (diff <= 7) tone = 'soon';
+    } else if (diff === 0) { note = tr('今日が期限', 'Due today'); tone = 'soon'; }
+    else { note = tr(-diff + ' 日超過', enCount(-diff, 'day') + ' overdue'); tone = 'late'; }
     return { text: fmtDay(d, notThisYear(d)), note, tone };
   };
   const dueNote = (di) => {
@@ -3184,7 +3328,8 @@ ${CFG.barStyle === 'plain' ? `
     fill.style.width = (info.total ? Math.round(info.closed / info.total * 100) : 0) + '%';
     bar.appendChild(fill);
     v.appendChild(bar);
-    v.appendChild(el('span', null, `${info.closed} / ${info.total} 完了` + (info.partial ? '（読み込んだ分）' : '')));
+    const amount = info.closed + ' / ' + info.total + tr(' 完了', ' complete');
+    v.appendChild(el('span', null, amount + (info.partial ? tr('（読み込んだ分）', ' (loaded items)') : '')));
     return v;
   };
   const msUrl = meta => milestoneUrl(meta?.url) || null;
@@ -3245,7 +3390,7 @@ ${CFG.barStyle === 'plain' ? `
     const t = await r.text();
     const m = t.match(/<script type="application\/json"[^>]*data-target="react-app\.embeddedData"[^>]*>([\s\S]*?)<\/script>/);
     const got = m ? pick(JSON.parse(m[1])) : null;
-    if (!got) throw new Error('ページの中に見つからない');
+    if (!got) throw new Error(tr('ページの中に見つからない', 'Content not found on the page'));
     const res = { at: Date.now(), html: got.html || '', text: got.text || '' };
     contentCache.set(url, res);
     return res;
@@ -3275,7 +3420,7 @@ ${CFG.barStyle === 'plain' ? `
       const tag = child.localName;
       if (tag === 'img') {
         const alt = child.getAttribute('alt') || '';
-        to.append(githubImage(child.getAttribute('src'), alt) || alt || '〔画像〕');
+        to.append(githubImage(child.getAttribute('src'), alt) || alt || tr('〔画像〕', '[Image]'));
         continue;
       }
       if (tag === 'input' && child.type === 'checkbox') {
@@ -3313,22 +3458,23 @@ ${CFG.barStyle === 'plain' ? `
     if (!box.textContent.trim() && !box.querySelector('img')) {
       // HTML が省略され、説明や本文のプレーンテキストだけが返る場合もある。
       const hasText = typeof text === 'string' && text.trim().length > 0;
-      box.textContent = hasText ? text : '（書かれていません）';
+      box.textContent = hasText ? text : tr('（書かれていません）', 'No description provided.');
       box.classList.add(hasText ? 'gc-card-plain' : 'gc-card-muted');
     }
     return box;
   };
   /** 「内容」の欄。開いたときに取りに行き、取れるまで「読み込み中…」 */
-  const contentAccordion = (url, load) => accordion('内容', async (body) => {
-    body.appendChild(el('div', 'gc-card-loading', '読み込み中…'));
+  const contentAccordion = (url, load) => accordion(tr('内容', 'Description'), async (body) => {
+    body.appendChild(el('div', 'gc-card-loading', tr('読み込み中…', 'Loading…')));
     try {
       const c = await load(url);
       body.textContent = '';
       body.appendChild(renderRich(c.html, c.text));
     } catch (e) {
       body.textContent = '';
-      const msg = el('div', 'gc-card-loading', `取得できませんでした（${e.message || e}）。`);
-      const a = el('a', 'gc-card-open', '別タブで開く ↗');
+      const error = e.message || e;
+      const msg = el('div', 'gc-card-loading', tr('取得できませんでした（' + error + '）。', 'Could not load the description (' + error + ').'));
+      const a = el('a', 'gc-card-open', openLabel());
       a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
       msg.appendChild(a);
       body.appendChild(msg);
@@ -3340,7 +3486,7 @@ ${CFG.barStyle === 'plain' ? `
    * 課題を押すと、バーを押したのと同じ GitHub の詳細パネルを開く（カードの click で扱う）。
    * バーが描かれていない課題（グループを畳んだ等）と修飾キー付きは、リンクのまま新しいタブで開く。
    */
-  const issueAccordion = (info) => accordion(`課題 ${info.total} 件`, (body) => {
+  const issueAccordion = (info) => accordion(tr('課題 ' + info.total + ' 件', enCount(info.total, 'issue')), (body) => {
     const mx = memex();
     const list = el('div', 'gc-card-issues');
     for (const it of info.items) {
@@ -3373,8 +3519,8 @@ ${CFG.barStyle === 'plain' ? `
     c.dataset.kind = 'milestone';
     const head = el('div', 'gc-card-head');
     head.appendChild(el('span', 'gc-card-dia'));
-    head.appendChild(el('span', null, 'マイルストーン'));
-    if (info.meta.state === 'closed') head.appendChild(el('span', 'gc-card-badge', 'クローズ'));
+    head.appendChild(el('span', null, tr('マイルストーン', 'Milestone')));
+    if (info.meta.state === 'closed') head.appendChild(el('span', 'gc-card-badge', tr('クローズ', 'Closed')));
     if (info.meta.repoNameWithOwner) head.appendChild(el('span', 'gc-card-repo', info.meta.repoNameWithOwner));
     c.appendChild(head);
     c.appendChild(el('div', 'gc-card-title', info.meta.title || name));
@@ -3384,20 +3530,20 @@ ${CFG.barStyle === 'plain' ? `
       const v = el('span', 'gc-card-val');
       v.appendChild(el('span', null, di.text));
       v.appendChild(dueNote(di));
-      rows.appendChild(cardRow('期限', v));
+      rows.appendChild(cardRow(tr('期限', 'Due'), v));
     }
-    if (info.period) rows.appendChild(cardRow('期間', el('span', 'gc-card-val', periodText(info.period))));
-    rows.appendChild(cardRow('進捗', progressNode(info)));
+    if (info.period) rows.appendChild(cardRow(dateRangeLabel(), el('span', 'gc-card-val', periodText(info.period))));
+    rows.appendChild(cardRow(tr('進捗', 'Progress'), progressNode(info)));
     if (info.status.length) {
       const v = el('span', 'gc-card-val');
       for (const st of info.status) v.appendChild(statusChip(st.name, st.color, st.n));
-      rows.appendChild(cardRow('ステータス', v));
+      rows.appendChild(cardRow(tr('ステータス', 'Status'), v));
     }
     c.appendChild(rows);
     const msu = msUrl(info.meta);
     if (msu) c.appendChild(contentAccordion(msu, loadMilestoneDesc));
     if (info.total) c.appendChild(issueAccordion(info));
-    return { url: msUrl(info.meta), hint: 'クリックで固定', interactive: true };
+    return { url: msUrl(info.meta), hint: pinHint(), interactive: true };
   };
 
   /** グループのカード。pill は帯（無いこともある）、header は一覧の見出しの行（帯から出すときは帯） */
@@ -3411,17 +3557,18 @@ ${CFG.barStyle === 'plain' ? `
     const c = ensureCard();
     c.textContent = '';
     c.dataset.kind = 'group';
-    c.appendChild(el('div', 'gc-card-head', 'グループ'));
+    c.appendChild(el('div', 'gc-card-head', tr('グループ', 'Group')));
     const name = g && g.groupValue;
     const gname = (memex() || {}).groupColName;
-    c.appendChild(el('div', 'gc-card-title', !name ? 'グループ' : name === '_noValue' ? (gname ? `${gname} なし` : '（未設定）') : name));
+    const missing = gname ? tr(gname + ' なし', 'No ' + gname) : tr('（未設定）', 'Not set');
+    c.appendChild(el('div', 'gc-card-title', !name ? tr('グループ', 'Group') : name === '_noValue' ? missing : name));
     const rows = el('div', 'gc-card-rows');
     const p = pill ? barPeriod(pill) : null;
-    if (p) rows.appendChild(cardRow('期間', el('span', 'gc-card-val', periodText(p))));
+    if (p) rows.appendChild(cardRow(dateRangeLabel(), el('span', 'gc-card-val', periodText(p))));
     const total = g?.totalCount?.value ?? g?.totalCount;
     const n = typeof total === 'number' ? total : (rg?.querySelectorAll('[role="rowheader"]').length ||
       rg?.querySelectorAll('a[class*="roadmap-pill"]').length || 0);
-    rows.appendChild(cardRow('件数', el('span', 'gc-card-val', `${n} 件`)));
+    rows.appendChild(cardRow(tr('件数', 'Count'), el('span', 'gc-card-val', tr(n + ' 件', enCount(n, 'item')))));
     c.appendChild(rows);
     return { url: null, hint: null, interactive: false };
   };
@@ -3483,7 +3630,9 @@ ${CFG.barStyle === 'plain' ? `
     c.dataset.kind = 'milestones';
     const head = el('div', 'gc-card-head');
     head.appendChild(el('span', 'gc-card-dia'));
-    head.appendChild(el('span', null, items.length > 1 ? `マイルストーン ${items.length} 件` : 'マイルストーン'));
+    const label = items.length > 1 ? tr('マイルストーン ' + items.length + ' 件', enCount(items.length, 'milestone'))
+      : tr('マイルストーン', 'Milestone');
+    head.appendChild(el('span', null, label));
     c.appendChild(head);
     const list = el('div', 'gc-card-mslist');
     for (const it of items) {
@@ -3498,7 +3647,7 @@ ${CFG.barStyle === 'plain' ? `
       }
       const sub = el('div', 'gc-card-ms-sub');
       const di = info ? dueInfo(info.meta) : null;
-      sub.appendChild(el('span', null, `期限 ${di ? di.text : fmtDay(it.date, notThisYear(it.date))}`));
+      sub.appendChild(el('span', null, tr('期限 ', 'Due ') + (di ? di.text : fmtDay(it.date, notThisYear(it.date)))));
       if (di) sub.appendChild(dueNote(di));
       row.appendChild(sub);
       if (info) row.appendChild(progressNode(info));
@@ -3507,7 +3656,7 @@ ${CFG.barStyle === 'plain' ? `
       list.appendChild(row);
     }
     c.appendChild(list);
-    return { url: null, hint: 'クリックで固定', interactive: true };
+    return { url: null, hint: pinHint(), interactive: true };
   };
 
   let cardTimer = 0, cardKey = null, pressing = false;
@@ -3616,11 +3765,13 @@ ${CFG.barStyle === 'plain' ? `
     const link = res.url && (pin || res.interactive);
     if (!pin && !res.hint && !link) return;
     const foot = el('div', 'gc-card-foot');
-    foot.appendChild(el('span', null, pin ? (res.panel ? 'Esc で閉じる・押すと右側に詳細' : 'Esc・外を押して閉じる') : res.hint || ''));
+    const closeHint = res.panel ? tr('Esc で閉じる・押すと右側に詳細', 'Esc to close · Click for details')
+      : tr('Esc・外を押して閉じる', 'Esc or click outside to close');
+    foot.appendChild(el('span', null, pin ? closeHint : res.hint || ''));
     if (link) {
-      const a = el('a', 'gc-card-open', '別タブで開く ↗');
+      const a = el('a', 'gc-card-open', openLabel());
       a.href = res.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
-      a.title = 'GitHub のページを新しいタブで開く';
+      a.title = tr('GitHub のページを新しいタブで開く', 'Open GitHub in a new tab');
       foot.appendChild(a);
     }
     c.appendChild(foot);
@@ -3890,7 +4041,7 @@ ${CFG.barStyle === 'plain' ? `
       if (p.failed) return;
       p.failed = true;
       p.el.setAttribute('data-state', 'failed');
-      p.el.textContent = '追加できませんでした';
+      p.el.textContent = addMessage(true);
       p.until = Date.now() + 4000;
     };
     const po = typeof PerformanceObserver === 'function' ? new PerformanceObserver((list) => {
@@ -3964,7 +4115,8 @@ ${CFG.barStyle === 'plain' ? `
       const el = document.createElement('div');
       el.className = 'gc-adding';
       el.setAttribute('role', 'status');
-      el.textContent = '今日に追加中…';
+      el.lang = lang;
+      el.textContent = addMessage(false);
       el.hidden = true;
       document.body.appendChild(el);
       pending.set(key, { el, row, scroll, title: titleOfRow(row), until: Date.now() + 20000, at: performance.now() });

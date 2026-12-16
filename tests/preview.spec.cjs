@@ -25,6 +25,59 @@ test.describe('README の架空データ見本', () => {
   })
 })
 
+test.describe('英語ガイドの架空データ見本', () => {
+  test.use({
+    locale: 'en-US',
+    viewport: { width: 1088, height: 800 },
+    deviceScaleFactor: 2,
+    serviceWorkers: 'block',
+  })
+  test('英語環境の初期表示と週指定を確認する', async ({ page }, info) => {
+    await openPreview(page)
+    // 英語のサンプル Project を用意する。実際の課題名や GitHub 側のボタンは翻訳の対象外。
+    await page.evaluate(() => {
+      const names = [
+        'Review requirements',
+        'Design the header',
+        'Test across New Year',
+        'Start date only',
+        'End date only',
+        'Check the layout',
+        'One-day task',
+        'Unscheduled',
+      ]
+      tasks.forEach((task, i) => {
+        task[0] = names[i]
+        nodes[i].memexProjectColumnValues[0].value.title = names[i]
+      })
+      release.title = 'Release'
+      document.querySelector('#memex-paginated-items-data').textContent = JSON.stringify({ nodes })
+      mode.selectedOptions[0].textContent = '3 milestones'
+      theme.textContent = 'Dark mode'
+      render(16, false, [
+        ['Prototype', 25],
+        ['Review', 26],
+        ['Release', 41],
+      ])
+    })
+    const trigger = page.locator('.gc-range-trigger')
+    await expect(trigger).toHaveText('All dates')
+    await expect(page.locator('.gc-month-label').first()).toHaveText('Dec')
+    await expect(page.locator('.gc-ms-more')).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    const view = page.locator('.roadmapViewContainer__test')
+    await view.screenshot({ path: info.outputPath('roadmap-en.png') })
+    await trigger.click()
+    const picker = page.getByRole('dialog', { name: 'Date range' })
+    await picker.getByRole('button', { name: 'This week' }).click()
+    await expect(picker.locator('.gc-range-length')).toHaveText('7 days')
+    await page.mouse.move(0, 0)
+    const box = await view.boundingBox()
+    const clip = { x: box.x - 8, y: Math.floor(box.y) - 6, width: 584, height: 608 }
+    await page.screenshot({ path: info.outputPath('calendar-en.png'), clip, style: '.notice{visibility:hidden}' })
+  })
+})
+
 test('左上の4案で日付と取っ手をずらさず、期間指定はスクロールで変わらない', async ({ page }) => {
   const errors = []
   page.on('pageerror', (e) => errors.push(e.message))

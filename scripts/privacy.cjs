@@ -5,9 +5,11 @@ const { createHash } = require('node:crypto')
 
 // 架空データで撮影し、目視で確認した見本だけを許可する。画像を差し替えたら再確認する。
 const exampleHashes = new Map([
-  ['docs/calendar.png', '879def1d2c98224d8036bc658203f7285f6e2d35cbbf30216ce7711456a6e06f'],
-  ['docs/roadmap.png', '40360799fae5e6db7543322c5f745befba687a2117a520a99482ede39d7841ef'],
-  ['docs/period.png', '8e6cca31e3534f02ccd31e30306f2b6c5c3af13e157d16ed2311d8949dd3ec92'],
+  ['docs/calendar-en.png', 'a95859e826ab1309c9015ed7bc994186a28dd0b7e071ee232c101e28d01eaa18'],
+  ['docs/roadmap-en.png', 'bd9552ff3ecb9b833fb5fd01da4512c24988ced6fc2e9214847cd7d4c1a05e1d'],
+  ['docs/calendar.png', '200dd1307b1a8a4535f815c32ddc64af2be2108d3bffb4c74f2469970f3bdf35'],
+  ['docs/roadmap.png', '488ecd92f08e5a037b216e4acc9d4a0b31c610601c78eae2e0a53824100a1a59'],
+  ['docs/period.png', '12b438212ba50bc08ee42eda11a2701c977a8c463300926c7a1d8575d1b75b32'],
 ])
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })

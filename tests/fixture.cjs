@@ -7,11 +7,11 @@ const url = 'https://github.com/users/fixture/projects/1/views/1'
 const extension = path.resolve('extension')
 const test = base.extend({
   projectUrl: [url, { option: true }],
-  context: async ({ browser, contextOptions }, use, info) => {
+  context: async ({ browser, contextOptions, locale, launchOptions }, use, info) => {
     const options = {
       ...contextOptions,
       timezoneId: 'Asia/Tokyo',
-      locale: 'ja-JP',
+      locale,
       viewport: { width: 1100, height: 700 },
     }
     const ctx =
@@ -19,7 +19,11 @@ const test = base.extend({
         ? await chromium.launchPersistentContext('', {
             ...options,
             channel: 'chromium',
-            args: ['--disable-extensions-except=' + extension, '--load-extension=' + extension],
+            args: [
+              ...(launchOptions.args || []),
+              '--disable-extensions-except=' + extension,
+              '--load-extension=' + extension,
+            ],
           })
         : await browser.newContext(options)
     try {
