@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="ja" data-color-mode="light">
+<head>
+<meta charset="utf-8">
+<!-- userscript -->
+<title>gh-gantt ローカルプレビュー</title>
+<style>
+  * { box-sizing: border-box }
+  :root { --column: 224px; --bgColor-default:#fff; --borderColor-default:#d1d9e0 }
+  [data-color-mode="dark"] {
+    --bgColor-default:#0d1117; --bgColor-muted:#151b23; --borderColor-default:#3d444d;
+    --fgColor-default:#f0f6fc; --fgColor-muted:#9198a1; --fgColor-accent:#58a6ff;
+    --fgColor-success:#3fb950; --fgColor-danger:#ff7b72; --fgColor-done:#ab7df8;
+    --borderColor-muted:#262c36; --borderColor-emphasis:#656c76;
+    --bgColor-danger-muted:#f8514926; --bgColor-neutral-muted:#656c7633;
+  }
+  body { margin:24px; font:14px/1.5 sans-serif; color:var(--fgColor-default); background:var(--bgColor-default) }
+  .roadmapViewContainer__test { position:relative }
+  .controlsToolbar__test { position:absolute; top:3px; right:12px; z-index:4; display:flex; width:min(448px, 95%); min-height:28px; flex-wrap:wrap; justify-content:flex-end; gap:6px; align-items:center; font-size:12px }
+  .controlsToolbar__test select, .controlsToolbar__test button { font:inherit; color:inherit; padding:4px 8px; border:1px solid var(--borderColor-default); border-radius:6px; background:var(--bgColor-default); cursor:pointer }
+  .intro { max-width:900px; margin-bottom:20px }
+  .intro h1 { font-size:20px; margin:0 0 8px; font-weight:600 }
+  .intro p { margin:0; color:var(--fgColor-muted,#59636e) }
+  .intro span { border:1px solid var(--borderColor-default); padding:2px 8px; font-size:12px; border-radius:12px; vertical-align:middle }
+  .corner-picker {border:0; padding:0; margin:14px 0 0; display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px}
+  .corner-picker legend {float:left; padding:5px 8px 5px 0; font-weight:600}
+  .corner-picker label {display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border:1px solid var(--borderColor-default); border-radius:6px; cursor:pointer}
+  .corner-picker label:has(:checked) {border-color:var(--fgColor-accent,#0969da); color:var(--fgColor-accent,#0969da)}
+  .corner-picker input {margin:0; accent-color:var(--fgColor-accent,#0969da)}
+  .notice { min-height:24px; font-size:13px; color:var(--fgColor-muted,#59636e) }
+  main { overflow:auto; outline:1px solid var(--borderColor-default); border-radius:6px }
+  header, .roadmapItem__test, .roadmap-row, .markersRow__test, .nubs { position:relative }
+  .months { display:flex; height:24px; font-size:12px; align-items:center }
+  .monthHeaderCell__test { position:sticky; padding-left:12px; width:fit-content }
+  .markersRow__test { height:22px }
+  .milestoneHeader__test, .markerNubBase__test, .today, .bar, time { position:absolute }
+  time { top:0; font-size:11px }
+  .markerNubBase__test { top:-8px; width:10px; padding:0; border:0 }
+  .today { width:2px; border-left:2px solid; top:0 }
+  .roadmap-row { display:flex; align-items:center; border-bottom:1px solid var(--borderColor-default) }
+  .titleCell__test, .add { position:sticky; left:0; width:var(--column); height:30px }
+  .titleCell__inner { height:40px; position:relative; width:100%; overflow:hidden; white-space:nowrap }
+  .dragHandleRow__test, .dragHandleRow__test > div { height:32px }
+  .tableHeaderDrag__test { position:sticky; left:calc(var(--column) - 9px); width:18px; height:32px; cursor:col-resize }
+  .add, .RoadmapCellContent__test { display:flex; align-items:center; height:40px; color:var(--fgColor-muted); font-size:12px }
+  .RoadmapCellContent__test { width:100%; padding:0 8px }
+  .bar { height:100%; display:grid; align-items:center }
+  .bar > * { grid-area:1 / 1 }
+  .roadmap-add-date-button { position:sticky; left:calc(var(--column) + 8px); height:32px; width:22px; background:var(--bgColor-default); color:inherit; border:1px solid var(--borderColor-default); border-radius:6px }
+  a { text-decoration:none; cursor:pointer; z-index:1 }
+</style>
+<script type="application/json" id="memex-views">[{"id":1,"number":1,"layout":"roadmap_layout","layoutSettings":{"roadmap":{"zoomLevel":"year","dateFields":[1,2]}}}]</script>
+<script type="application/json" id="memex-columns-data">[{"id":"Title","name":"Title","dataType":"title"},{"id":1,"name":"Start date","dataType":"date"},{"id":2,"name":"Target date","dataType":"date"},{"id":"Milestone","name":"Milestone","dataType":"milestone"}]</script>
+<script type="application/json" id="memex-paginated-items-data"></script>
+</head>
+<body>
+<div class="intro" hidden>
+  <h1>gh-gantt　<span>ローカル検証用・架空データ</span></h1>
+  <p>基準日は 2026 年 12 月 28 日です。左上の「全期間」で日付を指定できます。緑の ◆ でカードを固定し、Esc で閉じます。</p>
+  <fieldset class="corner-picker">
+    <legend>左上の表示</legend>
+    <label><input type="radio" name="corner" value="lines">罫線</label>
+    <label><input type="radio" name="corner" value="blank">一枚の空白</label>
+    <label><input type="radio" name="corner" value="period" checked>期間指定</label>
+    <label><input type="radio" name="corner" value="legend">期間指定と凡例</label>
+  </fieldset>
+</div>
+<div class="roadmapViewContainer__test">
+  <div class="controlsToolbar__test">
+    <select aria-label="マイルストーン">
+      <option value="default">マイルストーン 3件</option>
+      <option value="adjacent">近接 4件</option>
+      <option value="same">同日 12件</option>
+      <option value="none">なし</option>
+    </select>
+    <select aria-label="ズーム">
+      <option value="48">Month</option><option value="16" selected>Quarter</option><option value="4">Year</option>
+    </select>
+    <button type="button" aria-pressed="false">ダーク表示</button>
+  </div>
+  <div class="roadmapViewContainer__inner"><main class="roadmapScrollContainer__test"></main></div>
+</div>
+<p class="notice" role="status" hidden></p>
+<script>
+  // 12 月 1 日を 0 日目とする。GitHub の画面やデータは保存せず、必要な要素だけ作る。
+  const tasks = [
+    ['仕様の確認', 17, 22],
+    ['ヘッダーの表示', 22, 28],
+    ['年をまたぐ期間', 27, 35],
+    ['開始日のみ', 33, null],
+    ['終了日のみ', null, 36],
+    ['表示の確認', 36, 44],
+    ['1日だけ', 48, 48],
+    ['日付なし', null, null],
+  ]
+  const iso = day => new Date(Date.UTC(2026, 11, 1 + day)).toISOString().slice(0, 10)
+  const nodes = tasks.map(([title, start, end], id) => ({
+    id, contentType:'DraftIssue',
+    memexProjectColumnValues: [
+      {memexProjectColumnId:'Title', value:{title}},
+      {memexProjectColumnId:1, value:start == null ? null : iso(start)},
+      {memexProjectColumnId:2, value:end == null ? null : iso(end)},
+    ],
+  }))
+  const release = {title:'リリース', dueDate:iso(41), url:'/fixture/example/milestone/1', repoNameWithOwner:'fixture/example'}
+  for (const id of [0,1]) {
+    nodes[id].state = id === 0 ? 'closed' : 'open'
+    nodes[id].contentType = 'Issue'
+    nodes[id].memexProjectColumnValues[0].value.number = id + 1
+    nodes[id].content = {url:location.origin + '/fixture/example/issues/' + (id + 1)}
+    nodes[id].memexProjectColumnValues.push({memexProjectColumnId:'Milestone', value:release})
+  }
+  document.querySelector('#memex-paginated-items-data').textContent = JSON.stringify({nodes})
+
+  function render(px = 16, empty = false, markers = [['試作完了', 25], ['レビュー', 26], ['リリース', 41]]) {
+    const scroller = document.querySelector('main')
+    const offset = px < 12 ? 224 : 80
+    const left = day => offset + day * px
+    const width = (start,end) => px * ((end ?? start) - (start ?? end) + 1)
+    const today = (Date.parse(new Date().toLocaleDateString('sv-SE')) - Date.UTC(2026,11,1)) / 86400000
+    const count = Math.max(3, Math.ceil((scroller.clientWidth - offset) / (28 * px)))
+    const months = Array.from({length:count}, (_, i) => {
+      const last = new Date(Date.UTC(2026, 12 + i, 0))
+      const name = last.toLocaleDateString('en-US', {month:'long', year:'numeric', timeZone:'UTC'})
+      return {name, days:last.getUTCDate()}
+    })
+    const totalDays = months.reduce((sum, m) => sum + m.days, 0)
+    const dates = px < 12 ? Array.from({length:Math.floor(totalDays/14)}, (_, i) => i * 14) : [0, 7, 14, 21, 28, 35, 42, 49]
+    scroller.innerHTML = `
+      <div style="width:${left(totalDays)}px">
+        <header class="roadmapHeader__test">
+          <div class="months"><div style="width:${offset}px"></div>
+            ${months.map(({name,days}) =>
+              `<div style="width:${px * days}px"><div class="monthHeaderCell__test">${name}</div></div>`).join('')}
+          </div>
+          <div style="position:relative;height:20px">
+            ${dates.map(d => `<time class="day__test" style="left:${left(d)}px;width:${px}px" datetime="${iso(d)}">${iso(d).slice(-2)}</time>`).join('')}
+          </div>
+          ${markers.length ? `<div class="markersRow__test">
+            ${markers.map(([name,d]) => `<div class="milestoneHeader__test" style="left:${left(d+.5)}px"><a href="#test">${name}</a></div>`).join('')}
+          </div>` : ''}
+          <div class="nubs">
+            ${markers.map(([name,d]) => `<button class="markerNubBase__test" style="left:${left(d+.5)-4}px" aria-label="${name}: ${iso(d)}"></button>`).join('')}
+          </div>
+          <div class="dragHandleRow__test"><div><div role="separator" class="tableHeaderDrag__test"></div></div></div>
+        </header>
+        <section class="roadmapItemsArea__test">
+          <div class="roadmapItem__test">
+            ${today >= 0 && today < totalDays ? `<div class="today" style="height:100%;left:${left(today+.5)-.5}px"></div>` : ''}
+            ${(empty ? [] : tasks).map(([title, start, end], id) => `
+              <div class="roadmap-row" role="row">
+                <div role="rowheader" aria-label="${title}, status: ${nodes[id].state || 'draft'}" class="titleCell__test roadmap-table-cell"><div class="titleCell__inner">${title}</div></div>
+                ${start == null && end == null ? '<button class="roadmap-add-date-button" aria-label="日付を追加">＋</button>' : `
+                  <div class="RoadmapCell__test bar" style="left:${left(start ?? end)}px;width:${width(start,end)}px">
+                    <div style="width:${width(start,end)}px" class="pillBackground__test"></div>
+                    <a style="width:${width(start,end)}px" class="roadmap-pill" aria-label="${title}" href="${nodes[id].content?.url || ''}"></a>
+                  </div>`}
+              </div>`).join('')}
+            <div class="roadmap-row"><div class="RoadmapCell__test add"><div class="RoadmapCellContent__test">＋ Add item</div></div></div>
+          </div>
+        </section>
+      </div>`
+  }
+  render()
+  const [mode, zoom] = document.querySelectorAll('.controlsToolbar__test select')
+  const cases = {
+    adjacent: [['試作完了',25],['レビュー',26],['動作確認',29],['リリース',41]],
+    same: Array.from({length:12}, (_, i) => ['確認項目 ' + (i + 1), 25]),
+    none: [],
+  }
+  function redraw() {
+    const px = Number(zoom.value)
+    render(px, false, cases[mode.value])
+    const scroller = document.querySelector('main')
+    const listWidth = scroller.querySelector('[role="rowheader"]')?.offsetWidth || 0
+    scroller.scrollLeft = Math.max(0, 80 + 25 * px - Math.max(listWidth + 32, scroller.clientWidth * .4))
+  }
+  mode.onchange = zoom.onchange = redraw
+  const theme = document.querySelector('.controlsToolbar__test button')
+  theme.onclick = () => {
+    const dark = document.documentElement.dataset.colorMode !== 'dark'
+    document.documentElement.dataset.colorMode = dark ? 'dark' : 'light'
+    theme.setAttribute('aria-pressed', String(dark))
+    theme.textContent = dark ? 'ライト表示' : 'ダーク表示'
+  }
+  if (location.hostname === '127.0.0.1') {
+    document.documentElement.style.setProperty('--column', 'clamp(154px, 28vw, 320px)')
+    document.querySelector('.intro').hidden = false
+    // 初期表示より広くなったら、目盛りの背景と月見出しも必要な月数まで延ばす。
+    new ResizeObserver(() => {
+      const scroller = document.querySelector('main')
+      if (scroller.firstElementChild.offsetWidth < scroller.clientWidth) {
+        const x = scroller.scrollLeft
+        render(Number(zoom.value), false, cases[mode.value])
+        scroller.scrollLeft = x
+      }
+    }).observe(document.querySelector('main'))
+    const note = document.querySelector('.notice')
+    note.hidden = false
+    note.textContent = '「リリース」のカードでは進捗や課題一覧を開けます。GitHub への接続や保存は行いません。'
+    document.addEventListener('click', event => {
+      if (!event.target.closest('a, .roadmap-add-date-button')) return
+      event.preventDefault()
+      note.textContent = 'ローカル検証中のため、実際のページへの移動や日付の保存は行いません。'
+    })
+  }
+</script>
+<!-- corner-preview -->
+</body>
+</html>

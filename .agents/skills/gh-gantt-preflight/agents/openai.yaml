@@ -1,0 +1,3 @@
+interface:
+  display_name: "ガント拡張の公開前チェック"
+  short_description: "配布版の一致と個人情報や検証データの混入をコミット前に確かめる"

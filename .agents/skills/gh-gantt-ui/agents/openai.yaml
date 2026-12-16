@@ -1,0 +1,3 @@
+interface:
+  display_name: "ガントチャートの表示検証"
+  short_description: "GitHub Projects のガント表示をテストして不具合を切り分ける"

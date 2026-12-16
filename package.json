@@ -1,0 +1,16 @@
+{
+  "name": "gh-gantt",
+  "private": true,
+  "scripts": {
+    "check": "node --check gh-projects-gantt-grid.user.js && node --check extension/gantt.js && node --check serve-tmp.cjs && node --check scripts/privacy.cjs && node --check scripts/preview.cjs && node --check scripts/preview-corner.js && node --check scripts/open-project.cjs && node --check scripts/setup-project.cjs && node scripts/check.cjs",
+    "preview": "node scripts/preview.cjs",
+    "test": "npm run check && node --test tests/setup-project.cjs && playwright test",
+    "test:ui": "playwright test --ui",
+    "privacy": "node scripts/privacy.cjs",
+    "project:setup": "node scripts/setup-project.cjs",
+    "project:open": "node scripts/open-project.cjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0"
+  }
+}
