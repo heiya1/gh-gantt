@@ -33,7 +33,8 @@ npm test
 ### プレビューとインストールの確認
 
 - `npm run preview` では左上の4案、ズーム、ダーク表示、マイルストーンの密度を切り替えられる。本体の左上には開始日と終了日が出る。「全期間」または日付を押してカレンダーを開く。画面の基準日は 2026 年 12 月 28 日。WSL からウィンドウを開くには WSLg などのグラフィカル環境を使う。
-- README の見本はテストの架空データを使う。`npm test` の後、`test-results/` 内の `roadmap.png`、`period.png`、`calendar.png`、`roadmap-en.png`、`calendar-en.png` を目視確認する。見本を更新するときは `docs/` 内の対応する画像を置き換え、確認済みファイルの SHA-256 を `scripts/privacy.cjs` に反映する。実際の GitHub 画面の画像や認証済みプロファイルは含めない。
+- マイルストーンは「同日・近接 7件」で段の再利用と `+1`、「同日 12件」で3段目の `+9` を確認する。`tests/milestones.spec.cjs` で表示期間、スクロール、キーボード操作も検証する。
+- README の見本はテストの架空データを使う。`npm test` の後、`test-results/` 内の `roadmap.png`、`milestones.png`、`period.png`、`calendar.png`、`roadmap-en.png`、`calendar-en.png` を目視確認する。見本を更新するときは `docs/` 内の対応する画像を置き換え、確認済みファイルの SHA-256 を `scripts/privacy.cjs` に反映する。実際の GitHub 画面の画像や認証済みプロファイルは含めない。
 - 公開前に Tampermonkey のインストールを試すには `node serve-tmp.cjs` を実行し、同じマシンで `http://127.0.0.1:8765/gh-projects-gantt-grid.user.js` を開く。配布ファイルと README だけをループバックで配信する。終了は Ctrl+C。配布版の更新先は公開リポジトリなので、手元で変更したコードを試すときは自動更新に注意する。
 
 ## GitHub 上の検証用 Project

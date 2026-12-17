@@ -5,11 +5,12 @@ const { createHash } = require('node:crypto')
 
 // 架空データで撮影し、目視で確認した見本だけを許可する。画像を差し替えたら再確認する。
 const exampleHashes = new Map([
-  ['docs/calendar-en.png', 'a95859e826ab1309c9015ed7bc994186a28dd0b7e071ee232c101e28d01eaa18'],
-  ['docs/roadmap-en.png', 'bd9552ff3ecb9b833fb5fd01da4512c24988ced6fc2e9214847cd7d4c1a05e1d'],
-  ['docs/calendar.png', '200dd1307b1a8a4535f815c32ddc64af2be2108d3bffb4c74f2469970f3bdf35'],
-  ['docs/roadmap.png', '488ecd92f08e5a037b216e4acc9d4a0b31c610601c78eae2e0a53824100a1a59'],
-  ['docs/period.png', '12b438212ba50bc08ee42eda11a2701c977a8c463300926c7a1d8575d1b75b32'],
+  ['docs/calendar-en.png', 'e39ccb381931f049a12fe47a96e5c7f7918596422f566b9687347cbf6b1da383'],
+  ['docs/roadmap-en.png', '6b03e42ec6329c2f4f69f04c59d13bac97a471096520c4dd81b997cdf5fd3121'],
+  ['docs/calendar.png', '2616105ede396c8b39a7701246b491c5e2bf1b9905feb7ebe0293cce32d8ecfd'],
+  ['docs/roadmap.png', 'ef08f765b2042ef89308b327db0c45feabfec33e64ce8fd0a45e76bfbee14e9b'],
+  ['docs/milestones.png', '4af0ed058f3361789b94d37c37cfe36190137dda31ffc4266083156287ecd989'],
+  ['docs/period.png', 'ef7cf59fd0de4725b278c2422e152a81131181920a058102194651806be1adc9'],
 ])
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })

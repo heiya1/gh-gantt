@@ -15,6 +15,13 @@
       position:absolute; bottom:8%; left:5%; display:flex !important; gap:14px;
       font-size:11px; color:var(--fgColor-muted,#59636e);
     }
+    [data-preview="legend"] .gc-corner-panel[data-wide]:has(> .gc-ms-toggle) .gc-range-controls {
+      margin-bottom:0;
+    }
+    [data-preview="legend"] .gc-corner-panel[data-wide]:has(> .gc-ms-toggle) .demo-corner-key {
+      left:auto; right:max(5%,12px); bottom:calc(4px + var(--gc-ms-extra,0px)); gap:9px;
+    }
+    .gc-corner-panel:has(> .gc-ms-toggle) .demo-key-milestone {display:none}
     .demo-corner-key span {display:inline-flex; align-items:center; gap:5px}
     .demo-corner-key span::before {content:""; width:8px; height:8px; background:var(--gc-today); border-radius:50%}
     .demo-corner-key .demo-key-period::before {background:var(--fgColor-accent,#0969da); width:15px; border-radius:2px}

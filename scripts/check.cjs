@@ -91,6 +91,7 @@ function checkPng(icon, width, height) {
 for (const [size, icon] of Object.entries(manifest.icons))
   checkPng('extension/' + icon, Number(size), Number(size))
 checkPng('docs/roadmap.png', 2080, 818)
+checkPng('docs/milestones.png', 2080, 490)
 checkPng('docs/roadmap-en.png', 2080, 818)
 checkPng('docs/calendar-en.png', 1168, 1216)
 checkPng('docs/period.png', 1040, 409)

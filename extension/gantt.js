@@ -58,7 +58,7 @@
     fetchFresh: true,        // ステータス等の値を GitHub から取り直す（ページの埋め込みデータには入っていないことがある）。
                              // ページ自身が使う読み出し（GET）を呼ぶだけで、書き換えはしない
     groupBracket: true,      // グループ（マイルストーン）のまとめの帯を細い帯にし、期間をその上に出す
-    groupMilestones: true,   // 期限が同じ・近くて名前が重なるマイルストーンを「先頭の名前 +N」にまとめる
+    groupMilestones: true,   // 近い期限を「+N」でまとめ、開閉ボタンで最大3段まで展開できるようにする
     unifyMilestone: true,    // ◆ と名前を 1 つの部品として扱う（Tab で止まるのは名前だけ・枠は両方を囲む・
                              // どちらに乗せても同じ反応・◆ を押すと名前と同じ）。groupMilestones が要る
     hideResizeIcon: true,    // 列幅の取っ手のアイコン（↔）と吹き出しを隠すか（ドラッグで幅を変える機能は残る）
@@ -644,6 +644,7 @@
     setRangeBounds(lastM);
     lastM.range.align = !!dates;
     fitTimeline();
+    if (CFG.groupMilestones && lastM.markers?.length) apply();
   };
   const isToday = button => /^(Today|今日|本日)$/i.test(button.textContent.trim());
   const todayOutside = () => activeRange && (todayISO() < activeRange.from || todayISO() > activeRange.to);
@@ -1124,10 +1125,18 @@
       }
     }
     // ◆ が一覧の裏に回ったら、名前の後半だけが別の日の下に残らないようにする。
+    // 期間の末尾で名前が収まらなくても、期間内の各段の◆は残す。
+    let edgeMarker = false;
     for (const label of lastM.markers) {
       const r = label.getBoundingClientRect();
       const clipped = (r.left < left && r.right > left) || (!!bounds && r.right > right);
       if (clipped !== label.hasAttribute('data-gc-clipped')) changes.push([label, clipped]);
+      const dotOnly = clipped && r.left >= left && r.left < right;
+      if (dotOnly !== label.hasAttribute('data-gc-dot-only')) changes.push([label, dotOnly, 'data-gc-dot-only']);
+      if (r.left >= left && r.left < left + 15 && !label.hasAttribute('data-gc-ms-hide')) edgeMarker = true;
+    }
+    if (edgeMarker !== lastM.header.hasAttribute('data-gc-edge-marker')) {
+      changes.push([lastM.header, edgeMarker, 'data-gc-edge-marker']);
     }
     // 印は幅26pxのボタンの左端から4pxの位置にある。名前と一緒に反応範囲も隠す。
     for (const nub of lastM.nubs) {
@@ -1171,7 +1180,7 @@
         item.btn = null;
       } else item.btn = returnToBar(item, scroll);
     }
-    for (const [label, clipped] of changes) label.toggleAttribute('data-gc-clipped', clipped);
+    for (const [node, value, attr = 'data-gc-clipped'] of changes) node.toggleAttribute(attr, value);
     for (const [label, shift] of periods) label.style.setProperty('--gc-period-offset', shift + 'px');
     for (const [holder, side] of arrows) holder.dataset.gcArrow = side;
   };
@@ -1233,6 +1242,7 @@
     nub.removeAttribute('data-gc-ms-hide');
     nub.removeAttribute('data-gc-ms-hot');
     nub.removeAttribute('data-gc-ms-cluster');
+    nub.style.removeProperty('--gc-ms-offset');
     if (!nubTabIndex.has(nub)) return;
     const original = nubTabIndex.get(nub);
     if (original === null) nub.removeAttribute('tabindex');
@@ -1246,6 +1256,7 @@
       if (lastM?.range?.menu.matches(':popover-open')) lastM.range.menu.hidePopover();
       rangeView = location.pathname;
       activeRange = null;
+      milestonesExpanded = false;
     }
     const m = measure();
     // 測れないとき、CSS を外すのはロードマップの見出しそのものが無いとき（別のビューへ移った等）だけ。
@@ -1313,9 +1324,10 @@
     // 横スクロールで行の位置が跳ねないよう、常にツールバーの下に年を置く。
     // スクロール領域側だけに同名のコンテナがもう一つある。
     const toolbar = document.querySelector('[class*="roadmapViewContainer__"] [class*="controlsToolbar__"]');
+    m.toolbarHeight = toolbar?.offsetHeight || 0;
     let yearRow = null;
     if (CFG.tierYear) {
-      const inset = toolbar?.offsetHeight
+      const inset = m.toolbarHeight
         ? Math.max(0, Math.ceil(toolbar.getBoundingClientRect().bottom - m.scroll.getBoundingClientRect().top) + 1)
         : 0;
       yearRow = tier(m, 'year', CFG.heights.year + inset, sig + lang, row => {
@@ -1423,7 +1435,6 @@
       if (c === markersRow) continue;
       if (!c.querySelector('[class*="roadmapNub__"], [class*="markerNubBase__"]')) continue;
       c.setAttribute('data-gc-nubs', '');
-      caulk(c, m.colW, true);
     }
 
     if (ghMonthRow) {
@@ -1512,20 +1523,6 @@
       if (!dayRow) caulk(ghDayRow, m.colW);
     }
 
-    // 列幅のドラッグ取っ手（↔ の col-resize。GitHub 製）は場所を取らせず浮かせる。
-    // ヘッダの途中に置くと日付の列の中に ↔ が浮いて見えるので、
-    // 一番下の段＝一覧のすぐ上（リサイズ対象の列の真上）に置く。
-    if (dragRow) {
-      const anchor = markersRow || dowRow || dayRow || ghDayRow || ghMonthRow;
-      dragRow.style.position = 'absolute';
-      dragRow.style.left = '0';
-      dragRow.style.width = '100%';
-      if (anchor) {
-        dragRow.style.top = anchor.offsetTop + 'px';
-        dragRow.style.height = anchor.offsetHeight + 'px';
-      }
-    }
-
     // ---- マーカーに種別と名前を持たせる: マイルストーン（ms）・今日（today）・それ以外（other）
     // nub は 26px の箱で、実体（8px の印）は箱の中心ではなく left+4px にある。
     // 箱の幅を変えると位置がずれるので、幅は触らず中身だけ描き替える。
@@ -1535,9 +1532,8 @@
     // それ以外を ms にすると、反復の印まで緑の ◆ になり、名前の頭が ◆ に隠れていた（「Iteration 2」→「eration 2」）
     const msNames = new Set();
     for (const h of document.querySelectorAll('[class*="roadmapHeader__"] [class*="milestoneHeader__"]')) {
-      const a = h.querySelector('a') || h;
-      const own = [...a.childNodes].filter(x => x.nodeType === 3).map(x => x.textContent).join('').trim();
-      if (own) msNames.add(own);
+      const name = milestoneName(h);
+      if (name) msNames.add(name);
     }
     const mxk = memex();
     if (mxk) for (const t of mxk.msByTitle.keys()) msNames.add(t);
@@ -1824,6 +1820,32 @@ ${maxHeight ? `[class*="roadmapScrollContainer__"]{ max-height:${maxHeight}px; }
 }
 @container gc-corner (height < 46px) {
   .gc-range-dates{ display:none; }
+}
+/* 期限の近い予定があるときだけ、固定列の下端に開閉ボタンの場所を取る。 */
+.gc-corner-panel:has(> .gc-ms-toggle){ padding-bottom:calc(24px + var(--gc-ms-extra, 0px)); }
+.gc-caulk:has(> .gc-ms-toggle){ z-index:4 !important; }
+:is(.gc-corner,.gc-caulk) .gc-ms-toggle{
+  position:absolute; left:clamp(6px,5%,24px); bottom:calc(1px + var(--gc-ms-extra, 0px));
+  display:inline-flex; gap:6px; align-items:center; justify-content:flex-start;
+  height:22px; max-width:calc(100% - 24px); padding:0 5px; margin-left:-5px;
+  color:var(--fgColor-muted,#59636e); background:transparent; border:0; border-radius:5px;
+  font:inherit; font-size:11px; font-weight:500; line-height:1;
+  white-space:nowrap; cursor:pointer; pointer-events:auto;
+}
+.gc-ms-toggle::before{
+  content:""; width:7px; height:7px; margin:0 2px; flex:none;
+  transform:rotate(45deg); border-radius:1px; background:var(--gc-ms);
+}
+:is(.gc-corner,.gc-caulk) .gc-ms-toggle:hover{ background:var(--gc-rowhover); color:var(--gc-text); }
+:is(.gc-corner,.gc-caulk) .gc-ms-toggle:focus-visible{
+  outline:2px solid var(--fgColor-accent,#0969da); outline-offset:-1px;
+}
+.gc-ms-toggle .gc-range-down-icon{ width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; }
+.gc-ms-toggle[aria-expanded="true"] .gc-range-down-icon{ transform:rotate(180deg); }
+.gc-ms-toggle-short{ display:none; }
+@container gc-corner (width < 118px) {
+  .gc-ms-toggle-name{ display:none; }
+  .gc-ms-toggle-short{ display:inline; }
 }
 .gc-range-menu{
   position:fixed; inset:auto; margin:0; box-sizing:border-box; width:min(380px, calc(100vw - 16px));
@@ -2128,6 +2150,8 @@ a.gc-card-ms-name:hover{ text-decoration:underline; }
 [class*="dragHandleRow__"]{ pointer-events:none !important; }
 [class*="dragHandleRow__"] > div, [class*="dragHandleRow__"] [class*="tableHeaderDrag__"]{ height:100% !important; }
 [class*="dragHandleRow__"] [class*="tableHeaderDrag__"]{ pointer-events:auto !important; z-index:3; }
+/* 左端の◆と重なるときだけ、取っ手の当たり判定を一覧側と境界線に絞る。 */
+[data-gc-edge-marker] [class*="tableHeaderDrag__"]{ clip-path:inset(0 calc(50% - 1px) 0 0); }
 ${CFG.hideResizeIcon ? `
 /* 列幅の取っ手（↔）はアイコンだけ隠す。要素ごと消すとタイトル列の幅を変えられなくなるので、
    つかむ場所（カーソルが col-resize になる幅 18px の領域）は残す。吹き出しも出さない。 */
@@ -2288,20 +2312,34 @@ ${CFG.hideDupDividers ? `
   background: transparent !important; box-shadow: none !important; outline: none !important;
 }
 [class*="markerNubBase__"] svg{ display:none !important; }
-[class*="markerNubBase__"]::before{
+[class*="markerNubBase__"]::before, .gc-ms-dot{
   content:''; position:absolute; left:4px; top:50%;
   width:8px; height:8px; margin:-4px 0 0 -4px; border-radius:1.5px;
   background: var(--gc-ms); transform: rotate(45deg);
   /* 段の地と同じ色で縁取り、月の線や罫線から切り離して見せる */
   box-shadow: 0 0 0 2px var(--gc-head);
 }
+.gc-ms-dot{ left:0; cursor:pointer; }
+[data-gc-dot-only]:not([data-gc-ms-hide]) > .gc-ms-dot{ visibility:visible !important; }
+[class*="markerNubBase__"][data-gc-ms-cluster]{ translate:0 var(--gc-ms-offset, 0px); }
+[class*="milestoneHeader__"][data-gc-ms-cluster]{
+  top:var(--gc-ms-offset, 0px) !important;
+  height:${CFG.heights.markers - 1}px !important;
+  white-space:nowrap; width:max-content; overflow:visible !important;
+}
+${CFG.groupMilestones ? `
+/* 初回計測から省略後の幅を使い、再描画で段数が変わらないようにする。 */
+[class*="milestoneHeader__"] a{
+  overflow:hidden; text-overflow:ellipsis; max-width:220px; white-space:nowrap;
+}` : ''}
+
 /* マイルストーン以外の印（反復・四半期・日付の列）は灰色の ◆。マイルストーン（緑）と見分けられるように */
 [class*="markerNubBase__"][data-gc-kind="other"]::before{ background: var(--fgColor-muted, #59636e); }
 /* 反復・四半期の名前（ボタン）も、マイルストーンの名前と同じく段の中で上下中央・◆ の右に置く。
    GitHub の位置のままだと、名前の頭が ◆ に隠れる。名前の框は ◆ の箱より 9px 左から始まる（マイルストーンの名前の框は ◆ の位置から）ので、
    ◆（中心が箱の左 +4px、対角 11px と縁 2px）の右端まで 22px 空ける */
 [class*="defaultIterationHeader__"]:not([class*="milestoneHeader__"]){
-  padding:0 0 0 22px !important; top:0 !important; height:100% !important; box-sizing:border-box !important;
+  padding:0 0 0 22px !important; top:0 !important; height:${CFG.heights.markers - 1}px !important; box-sizing:border-box !important;
   display:flex !important; align-items:center !important;
 }
 [class*="defaultIterationHeader__"]:not([class*="milestoneHeader__"]) button{
@@ -2332,7 +2370,7 @@ ${CFG.styleMilestoneLabel ? `
   margin-left:4px; padding:0 5px; border-radius:2em;
   font-size:9px; line-height:13px; font-weight:600;
   color: var(--gc-ms); border:1px solid var(--gc-ms); background: var(--gc-head);
-  cursor: default;
+  cursor:pointer; flex:none;
 }
 ${CFG.hoverCard ? `
 /* ◆ と名前の GitHub の吹き出し（カードと二重になる。apply() が印を付ける） */
@@ -2350,10 +2388,18 @@ ${CFG.unifyMilestone ? `
   border-radius:6px; pointer-events:none;
   box-shadow: 0 0 0 2px var(--focus-outlineColor, var(--fgColor-accent, #0969da));
 }
+/* 期限の◆だけが見える場合も名前のリンクに Tab で移動できるようにし、枠を◆の幅に絞る。
+   名前の計測幅は維持し、見えない文字の部分はクリック対象から外す。 */
+[data-gc-dot-only][data-gc-ms-cluster]:not([data-gc-ms-hide]) a{
+  visibility:visible; clip-path:inset(50%); pointer-events:none;
+}
+[data-gc-dot-only]:not([data-gc-ms-hide]):has(a:focus-visible)::after{
+  visibility:visible; left:-7px; width:14px; right:auto; top:3px; bottom:3px;
+}
 [class*="markerNubBase__"][data-gc-kind="ms"]{ cursor:pointer; }
 [class*="milestoneHeader__"][data-gc-ms-hot] a{ text-decoration: underline !important; }` : ''}
 [class*="markersRow__"]{
-  height:${CFG.heights.markers}px !important;
+  height:calc(var(--gc-ms-rows, 1) * ${CFG.heights.markers}px) !important;
   border-top:1px solid ${dayRow || dowRow ? 'transparent' : 'var(--gc-tierline)'} !important;
   /* 背景（月の線を含む）は上の .gc-month-row と共通の規則で指定している */
 }
@@ -2514,11 +2560,28 @@ ${CFG.barStyle === 'plain' ? `
     }
     if (el.textContent !== css) el.textContent = css;
 
+    if (CFG.groupMilestones) groupMilestones(markersRow, header, m);
+
+    // 列幅のドラッグ取っ手（↔ の col-resize。GitHub 製）は場所を取らせず浮かせる。
+    // ヘッダの途中に置くと日付の列の中に ↔ が浮いて見えるので、
+    // 一番下の段＝一覧のすぐ上（リサイズ対象の列の真上）に置く。
+    if (dragRow) {
+      const anchor = markersRow || dowRow || dayRow || ghDayRow || ghMonthRow;
+      dragRow.style.position = 'absolute';
+      dragRow.style.left = '0';
+      dragRow.style.width = '100%';
+      if (anchor) {
+        dragRow.style.top = anchor.offsetTop + 'px';
+        dragRow.style.height = anchor.offsetHeight + 'px';
+      }
+    }
+
     m.labels = [header.querySelectorAll('.gc-sticky'), header.querySelectorAll('.gc-month-label')];
     m.markers = header.querySelectorAll('[class*="milestoneHeader__"]');
     m.nubs = header.querySelectorAll('[data-gc-kind="ms"]');
     m.rightBorder = parseFloat(getComputedStyle(m.scroll).borderRightWidth) || 0;
     setupRange(m, toolbar, mxk);
+    if (CFG.groupMilestones) setupMilestoneToggle(m, markersRow);
     collectBarLabels(m);
     fitTimeline();
 
@@ -2528,22 +2591,20 @@ ${CFG.barStyle === 'plain' ? `
     //  - offsetTop は translate の影響を受けないので、何度走ってもずれ続けない
     //  - 測るのは CSS を入れた後（印の高さを 16px にしているので、前だと GitHub の元の高さで測ってしまう）
     //  - 測るのは表示されている印。今日の印は display:none なので測れない
-    if (markersRow) {
-      for (const c of header.querySelectorAll(':scope > [data-gc-nubs]')) {
-        const ref = [...c.querySelectorAll('[class*="roadmapNub__"], [class*="markerNubBase__"]')]
-          .find(n => n.offsetParent === c && n.offsetHeight > 0);
-        if (!ref) continue;
-        // 名前の框（上下中央寄せ）の中央に合わせる。名前が無ければ段の中央。
-        const lab = markersRow.querySelector('[class*="milestoneHeader__"]');
-        const target = lab && lab.offsetParent === markersRow
-          ? markersRow.offsetTop + markersRow.clientTop + lab.offsetTop + lab.offsetHeight / 2
-          : markersRow.offsetTop + markersRow.offsetHeight / 2;
-        const natural = c.offsetTop + ref.offsetTop + ref.offsetHeight / 2;
-        const v = `0px ${Math.round(target - natural)}px`;
-        if (c.style.translate !== v) c.style.translate = v;
+    for (const c of header.querySelectorAll(':scope > [data-gc-nubs]')) {
+      caulk(c, m.colW, true);
+      const ref = [...c.querySelectorAll('[class*="roadmapNub__"], [class*="markerNubBase__"]')]
+        .find(n => n.offsetParent === c && n.offsetHeight > 0);
+      if (!markersRow || !ref) {
+        c.style.removeProperty('translate');
+        continue;
       }
+      // 印ごとの段移動は別に加えるので、入れ物の基準は常に1段目の中央。
+      const target = markersRow.offsetTop + (markersRow.clientTop + CFG.heights.markers) / 2;
+      const natural = c.offsetTop + ref.offsetTop + ref.offsetHeight / 2;
+      const v = `0px ${Math.round(target - natural)}px`;
+      if (c.style.translate !== v) c.style.translate = v;
     }
-    if (CFG.groupMilestones) groupMilestones(markersRow, header, m);
 
     // 保存前のグループ変更も含め、マイルストーン別のときだけまとめの帯を緑にする。
     {
@@ -2609,7 +2670,9 @@ ${CFG.barStyle === 'plain' ? `
       let w = 0;
       for (const c of colObserved) w = Math.max(w, Math.round(c.getBoundingClientRect().right - ox));
       syncWidths(w);
-      schedule();
+      // 操作欄が折り返した直後に開閉しても、古い高さのボタンを押させない。
+      if (lastM && toolbar?.isConnected && toolbar.offsetHeight !== lastM.toolbarHeight) apply();
+      else schedule();
     });
     for (const c of colObserved) colRO.observe(c);
     if (lastM?.scroll) colRO.observe(lastM.scroll);
@@ -2617,112 +2680,160 @@ ${CFG.barStyle === 'plain' ? `
     if (toolbar) colRO.observe(toolbar);
   };
 
-  // ==========================================================================
-  // 期限が同じ・近いマイルストーンをまとめる（◆ +「+2」のバッジ）
-  // --------------------------------------------------------------------------
-  // GitHub はマイルストーン名の位置を left だけで決め、幅の制限も重なり対策もしない。
-  // 期限が同じなら名前がぴったり重なり、近くても（Quarter で 5〜6 日以内）重なって読めない。
-  // 名前が重なる範囲をひとかたまりにして、先頭の名前だけ出し「+N」を付ける。
-  // 先頭の ◆ と名前から、全件の名前と期限をカードで確認できる。
-  // ==========================================================================
+  // 同じ日の◆には複数の名前が入る。各リンクの名前を使い、読み上げ用の日付や自前の件数は除く。
+  const milestoneName = header => {
+    const a = header.querySelector('a') || header;
+    const parts = [...a.childNodes].filter(n => !n.matches?.('.gc-ms-more, .gc-ms-dot, [hidden], .sr-only'));
+    return parts.map(n => n.textContent).join('').replace(/\s*\(Due on[^)]*\)\s*$/, '').trim();
+  };
+
+  // 横位置は期限のまま。使える段を上から探し、最後の段まで埋まった分だけ「+N」にまとめる。
+  const MAX_MILESTONE_ROWS = 3;
+  let milestonesExpanded = false;
   const msClusters = new Map();   // id -> [{ name, date, url }]
+  const layoutMilestones = labels => {
+    const lanes = [], clusters = [];
+    const limit = milestonesExpanded ? MAX_MILESTONE_ROWS : 1;
+    // ◆ の半幅、縁、文字との間隔を含む。後からバッジを足す場合は桁数分も予約する。
+    const gap = 11;
+    for (const label of labels) {
+      let lane = lanes.findIndex(last => label.left >= last.end);
+      if (lane < 0 && lanes.length < limit) lane = lanes.length;
+      if (lane < 0) {
+        const last = lanes[limit - 1];
+        last.items.push(label);
+        const digits = String(last.items.length - 1).length;
+        last.end = last.textEnd + 22 + digits * 6;
+        continue;
+      }
+      const textEnd = label.left + 9 + label.width + gap;
+      const cluster = { lane, items:[label], textEnd, end:textEnd };
+      lanes[lane] = cluster;
+      clusters.push(cluster);
+    }
+    return { clusters, rows:Math.max(1, lanes.length) };
+  };
+
+  const setupMilestoneToggle = (m, markersRow) => {
+    const host = m.range?.panel || markersRow?.querySelector(':scope > .gc-caulk');
+    if (!host) return;
+    // 展開前と同じ場所で再度押して閉じられるように、追加した段の高さを空ける。
+    if (m.msRows > 1) host.style.setProperty('--gc-ms-extra', (m.msRows - 1) * CFG.heights.markers + 'px');
+    else host.style.removeProperty('--gc-ms-extra');
+    let btn = host.querySelector(':scope > .gc-ms-toggle');
+    if (!m.msOverlap) {
+      btn?.remove();
+      return;
+    }
+    if (!btn) {
+      btn = rangeButton('gc-ms-toggle');
+      btn.append(el('span', 'gc-ms-toggle-name'), el('span', 'gc-ms-toggle-short'), rangeIcon('down'));
+      btn.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        hideCard();
+        // sticky ヘッダーの伸縮でブラウザが本文のスクロール位置を補正するのを戻す。
+        const scroll = lastM.scroll, top = scroll.scrollTop;
+        milestonesExpanded = !milestonesExpanded;
+        apply();
+        if (scroll.scrollTop !== top) scroll.scrollTop = top;
+      });
+      host.append(btn);
+    }
+    const label = milestonesExpanded ? tr('マイルストーンを折りたたむ', 'Collapse milestones')
+      : tr('マイルストーンを展開', 'Expand milestones');
+    if (btn.lang === lang && btn.getAttribute('aria-label') === label) return;
+    btn.lang = lang;
+    btn.setAttribute('aria-expanded', String(milestonesExpanded));
+    btn.setAttribute('aria-label', label);
+    btn.title = milestonesExpanded ? label : label + tr('（最大3段）', ' (up to 3 rows)');
+    btn.querySelector('.gc-ms-toggle-name').textContent = tr('マイルストーン', 'Milestones');
+    btn.querySelector('.gc-ms-toggle-short').textContent = milestonesExpanded ? tr('閉じる', 'Close') : tr('展開', 'Expand');
+  };
 
   const groupMilestones = (markersRow, header, m) => {
     const labels = [...(markersRow?.querySelectorAll('[class*="milestoneHeader__"]') || [])]
-      .map(el => ({ el, left: parseFloat(el.style.left) }))
-      .filter(o => !Number.isNaN(o.left))
+      .map(el => ({ el, left:parseFloat(el.style.left) }))
+      .filter(o => Number.isFinite(o.left))
       .sort((a, b) => a.left - b.left);
     const nubs = [...header.querySelectorAll('[class*="markerNubBase__"][data-gc-kind="ms"]')]
-      .map(el => ({ el, center: parseFloat(el.style.left) + 4 }))   // ◆ の中心（::before は left:4px）
-      .filter(o => !Number.isNaN(o.center));
+      .map(el => ({ el, center:parseFloat(el.style.left) + 4 }))
+      .filter(o => Number.isFinite(o.center));
+    msClusters.clear();
     if (!labels.length) {
-      msClusters.clear();
+      markersRow?.style.removeProperty('--gc-ms-rows');
       for (const n of nubs) clearCluster(n.el);
       return;
     }
 
-    const dateAtX = (x) => new Date(m.base.getTime() + Math.floor((x - m.baseLeft) / m.px) * DAY_MS);
-    // 名前の文字の幅（バッジを除く）。名前の枠の左の余白 9px を足して、占める範囲にする
-    const textWidth = (el) => {
-      const a = el.querySelector('a') || el;
-      return 9 + Math.ceil(a.getBoundingClientRect().width);
-    };
-    // 名前はそのラベル自身の文字から取る（近くの ◆ から取ると、同じ日のものでは
-    // 最初の ◆ の名前を何度も拾ってしまう）。リンクの中の文字ノードだけを使い、
-    // 画面読み上げ用の「(Due on …)」は含めない。
-    const nameOf = (lb) => {
-      const a = lb.el.querySelector('a') || lb.el;
-      const own = [...a.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
-      return own || a.textContent.replace(/\(Due on[^)]*\)\s*$/, '').trim();
-    };
-
-    const BADGE = 28, GAP = 6;
-    const clusters = [];
+    // 同日でもリンクはマイルストーンごとに異なる。印の aria-label には複数件載るので名前はリンクから読む。
+    const from = activeRange ? dateX(m, activeRange.from) : -Infinity;
+    const until = activeRange ? dateX(m, activeRange.to) + m.px : Infinity;
+    const inRange = x => x >= from && x < until;
     for (const lb of labels) {
-      const last = clusters[clusters.length - 1];
-      if (last && lb.left < last.end) {
-        // 次の名前を判定する前に「+N」の面積も確保する。桁が増えるたびに幅を足す。
-        const count = last.items.length;
-        if (count === 1) last.end += BADGE;
-        else if (String(count).length > String(count - 1).length) last.end += 6;
-        last.items.push(lb);
-        continue;
-      }
-      clusters.push({ items: [lb], end: lb.left + textWidth(lb.el) + GAP });
+      const a = lb.el.querySelector('a');
+      const name = milestoneName(lb.el);
+      const url = milestoneUrl(a?.href);
+      const date = new Date(m.base.getTime() + Math.floor((lb.left - m.baseLeft) / m.px) * DAY_MS);
+      lb.info = { name, date, url };
+      // リンクがない場合にも、既に付けた件数と左余白を二重に数えない。
+      const badge = !a && lb.el.querySelector(':scope > .gc-ms-more');
+      lb.width = a ? Math.ceil(a.getBoundingClientRect().width)
+        : lb.el.offsetWidth - 9 - (badge ? badge.offsetWidth + 4 : 0);
     }
-
-    msClusters.clear();
-    const nubState = new Map();   // ◆ の要素 -> 見せるか
-    clusters.forEach((c, i) => {
+    // 期間外の先頭に期間内の予定をまとめると、見えるはずの名前も一緒に消える。
+    const { clusters, rows } = layoutMilestones(labels.filter(lb => inRange(lb.left)));
+    m.msRows = rows;
+    m.msOverlap = rows > 1 || clusters.some(c => c.items.length > 1);
+    markersRow.style.setProperty('--gc-ms-rows', String(rows));
+    const bind = (node, id, lane, hidden) => {
+      if (node.dataset.gcMsCluster !== id) node.dataset.gcMsCluster = id;
+      node.toggleAttribute('data-gc-ms-hide', hidden);
+      if (lane) node.style.setProperty('--gc-ms-offset', lane * CFG.heights.markers + 'px');
+      else node.style.removeProperty('--gc-ms-offset');
+    };
+    const unused = new Set(nubs);
+    for (const lb of labels) {
+      if (inRange(lb.left)) continue;
+      clearCluster(lb.el);
+      lb.el.setAttribute('data-gc-ms-hide', '');
+      lb.el.querySelector(':scope > .gc-ms-more')?.remove();
+      lb.el.querySelector(':scope > .gc-ms-dot')?.remove();
+    }
+    clusters.forEach(({ items, lane }, i) => {
       const id = String(i);
-      const info = c.items.map(lb => {
-        const url = milestoneUrl(lb.el.querySelector('a[href]')?.href);
-        return { name: nameOf(lb), date: dateAtX(lb.left), url };
-      });
-      msClusters.set(id, info);
-      c.items.forEach((lb, k) => {
-        if (lb.el.getAttribute('data-gc-ms-cluster') !== id) lb.el.setAttribute('data-gc-ms-cluster', id);
-        lb.el.toggleAttribute('data-gc-ms-hide', k !== 0);
-        if (k !== 0) lb.el.querySelector(':scope > .gc-ms-more')?.remove();
-      });
-      // 先頭の名前に「+N」
-      const head = c.items[0].el;
-      let badge = head.querySelector(':scope > .gc-ms-more');
-      if (c.items.length > 1) {
-        const txt = `+${c.items.length - 1}`;
-        if (!badge) { badge = document.createElement('span'); badge.className = 'gc-ms-more'; head.appendChild(badge); }
-        if (badge.textContent !== txt) badge.textContent = txt;
-      } else if (badge) {
-        badge.remove();
-      }
-      // ◆ もこのかたまりに結び付ける（どれにマウスを乗せても同じカードを出す）。
-      // 見せるのは先頭の ◆ だけ。それ以外は先頭の名前の上に来るので（まとめた範囲は
-      // 先頭の名前の幅で決めている）、出すと名前の文字に ◆ が重なる。日付はカードで見る。
-      // 同じ日だと 1 つの ◆ が複数の名前に当てはまるので、先に全部集めてから決める
-      //（名前ごとに決めると、後の名前が先頭の ◆ を「隠す」で上書きしてしまう）。
-      const members = [];
-      let headNub = null;
-      c.items.forEach((lb, k) => {
-        for (const n of nubs) {
-          if (Math.abs(n.center - lb.left) > 3) continue;
-          if (!members.includes(n.el)) members.push(n.el);
-          if (k === 0 && !headNub) headNub = n.el;
+      msClusters.set(id, items.map(lb => lb.info));
+      for (const [k, lb] of items.entries()) {
+        bind(lb.el, id, lane, k !== 0);
+        let badge = lb.el.querySelector(':scope > .gc-ms-more');
+        if (k === 0 && items.length > 1) {
+          if (!badge) {
+            badge = el('span', 'gc-ms-more');
+            lb.el.appendChild(badge);
+          }
+          const count = '+' + (items.length - 1);
+          if (badge.textContent !== count) badge.textContent = count;
+        } else badge?.remove();
+
+        // GitHub は同日の◆を1個にまとめる場合がある。1つの印を別の段に二重に割り当てない。
+        const nub = nubs.find(n => unused.has(n) && Math.abs(n.center - lb.left) <= 3);
+        if (nub) {
+          unused.delete(nub);
+          bind(nub.el, id, lane, k !== 0);
+          if (CFG.unifyMilestone) {
+            if (!nubTabIndex.has(nub.el)) nubTabIndex.set(nub.el, nub.el.getAttribute('tabindex'));
+            if (nub.el.getAttribute('tabindex') !== '-1') nub.el.setAttribute('tabindex', '-1');
+          }
         }
-      });
-      for (const el of members) {
-        if (el.getAttribute('data-gc-ms-cluster') !== id) el.setAttribute('data-gc-ms-cluster', id);
-        nubState.set(el, el === headNub);
+        const dot = lb.el.querySelector(':scope > .gc-ms-dot');
+        if (!nub && k === 0) {
+          if (!dot) lb.el.prepend(el('span', 'gc-ms-dot'));
+        } else dot?.remove();
       }
     });
-    // ◆ の表示・非表示をまとめて反映（かたまりが変わったら戻す）
-    for (const n of nubs) {
-      if (!nubState.has(n.el)) { clearCluster(n.el); continue; }
-      n.el.toggleAttribute('data-gc-ms-hide', !nubState.get(n.el));
-      // 名前のリンクと ◆ が同じカードを開くときだけ Tab の停止位置を名前に限る。
-      if (CFG.unifyMilestone) {
-        if (!nubTabIndex.has(n.el)) nubTabIndex.set(n.el, n.el.getAttribute('tabindex'));
-        if (n.el.getAttribute('tabindex') !== '-1') n.el.setAttribute('tabindex', '-1');
-      }
+    for (const n of unused) {
+      clearCluster(n.el);
+      if (!inRange(n.center)) n.el.setAttribute('data-gc-ms-hide', '');
     }
   };
 

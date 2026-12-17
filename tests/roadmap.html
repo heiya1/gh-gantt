@@ -56,7 +56,7 @@
 <body>
 <div class="intro" hidden>
   <h1>gh-gantt　<span>ローカル検証用・架空データ</span></h1>
-  <p>基準日は 2026 年 12 月 28 日です。左上の「全期間」で日付を指定できます。緑の ◆ でカードを固定し、Esc で閉じます。</p>
+  <p>基準日は 2026 年 12 月 28 日です。左上の「全期間」で日付を指定できます。「◆ マイルストーン」で段を開閉できます。日付の下の ◆ でカードを固定し、Esc で閉じます。</p>
   <fieldset class="corner-picker">
     <legend>左上の表示</legend>
     <label><input type="radio" name="corner" value="lines">罫線</label>
@@ -70,6 +70,7 @@
     <select aria-label="マイルストーン">
       <option value="default">マイルストーン 3件</option>
       <option value="adjacent">近接 4件</option>
+      <option value="mixed">同日・近接 7件</option>
       <option value="same">同日 12件</option>
       <option value="none">なし</option>
     </select>
@@ -165,6 +166,7 @@
   const [mode, zoom] = document.querySelectorAll('.controlsToolbar__test select')
   const cases = {
     adjacent: [['試作完了',25],['レビュー',26],['動作確認',29],['リリース',41]],
+    mixed: [['仕様確定',25],['試作完了',25],['レビュー',26],['動作確認',27],['公開準備',35],['承認',36],['リリース',41]],
     same: Array.from({length:12}, (_, i) => ['確認項目 ' + (i + 1), 25]),
     none: [],
   }

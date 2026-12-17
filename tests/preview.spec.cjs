@@ -23,6 +23,22 @@ test.describe('README の架空データ見本', () => {
     await page.screenshot({ path: info.outputPath('calendar.png'), clip, style: '.notice{visibility:hidden}' })
     expect(outside).toEqual([])
   })
+
+  test('同日と近接の期限を3段に分け、あふれた1件をカードに残す', async ({ page }, info) => {
+    await openPreview(page)
+    await page.getByLabel('マイルストーン', { exact: true }).selectOption('mixed')
+    await page.getByRole('button', { name: 'マイルストーンを展開' }).click()
+    await expect(page.locator('.markersRow__test')).toHaveCSS('height', '66px')
+    const more = page.locator('.gc-ms-more')
+    await expect(more).toHaveText('+1')
+    await page.mouse.move(0, 0)
+    await page.evaluate(() => document.fonts.ready)
+    const box = await page.locator('.roadmapViewContainer__test').boundingBox()
+    const clip = { x: box.x, y: Math.floor(box.y), width: box.width, height: 245 }
+    await page.screenshot({ path: info.outputPath('milestones.png'), clip })
+    await more.click()
+    await expect(page.locator('.gc-card-ms-name')).toHaveText(['レビュー', '動作確認'])
+  })
 })
 
 test.describe('英語ガイドの架空データ見本', () => {
@@ -130,8 +146,12 @@ test('左上の4案で日付と取っ手をずらさず、期間指定はスク�
     await expect(dates).toBeVisible()
     await expect(legend).toBeVisible({ visible: showKey })
     if (showKey) {
+      const toggle = panel.locator('.gc-ms-toggle')
+      await expect(toggle).toBeVisible()
+      const marker = await toggle.boundingBox()
+      expect((await legend.boundingBox()).x).toBeGreaterThanOrEqual(marker.x + marker.width)
       const positions = await legend
-        .locator('span')
+        .locator('span:visible')
         .evaluateAll((entries) => entries.map((e) => e.getBoundingClientRect().top))
       expect(new Set(positions).size).toBe(1)
     }

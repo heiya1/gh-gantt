@@ -35,6 +35,12 @@ Use only one version at a time to avoid duplicate actions.
 2. In **Date fields**, select the start and target columns used by your team. gh-gantt starts in **Quarter** by default. **Quarter** and **Month** show daily labels. **Year** omits the detailed day and weekday rows.
 3. For milestone markers, assign an issue to a milestone with a due date and enable **Markers → Milestone**. Hover over an issue or a schedule bar for details. Click a green diamond to pin a milestone card. Press **Esc** to close it.
 
+## Expand overlapping milestones
+
+When milestone names overlap, gh-gantt groups them on one row and shows the extra count as `+N`. Click **◆ Milestones** below the start and end dates to spread them across two or three rows. Each diamond stays aligned with its due date. Click again to collapse. The button appears only when names would overlap.
+
+If three rows are full, click `+N` on the third row to see the grouped names and dates. For example, 12 milestones on one day appear as three names and `+9`. [See a three-row example with Japanese labels](milestones.png). If only a diamond fits at the end of a date range, click it or use **Tab** and **Enter** to open its card.
+
 ## Choose a language
 
 Open the globe menu (**EN** or **JA**) in the upper left. On narrow screens, only the globe is visible. Choose **English**, **日本語** (Japanese) or **Auto** (自動). Auto uses Japanese when your browser language is Japanese and English otherwise.
